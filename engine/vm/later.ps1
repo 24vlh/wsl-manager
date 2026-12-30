@@ -2,6 +2,16 @@ if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine') { throw 
 # With normal rights, after the restart that the window itself began. One part after the other, also when one goes wrong.
 # It runs once, to the end of all parts, and shown.ps1 reads the report meanwhile. A new call every four minutes would open a window of PowerShell each time, and that closes a menu that is open just then.
 $trial = 'C:\Trial'; $out = "$trial\Out"
+# shown.ps1 reads the report meanwhile, and Add-Content fails as long as it does. See Note in drive.ps1.
+function Wrong($what) {
+    for ($try = 1; ; $try++) {
+        try {
+            $to = New-Object IO.StreamWriter((New-Object IO.FileStream "$out\report.txt", 'Append', 'Write', 'ReadWrite'), (New-Object Text.UTF8Encoding $false))
+            try { $to.WriteLine("         WRONG  $what") } finally { $to.Dispose() }
+            return
+        } catch { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 # parts.txt can name fewer of them. "after" always comes first.
 $parts = if (Test-Path "$PSScriptRoot\parts.txt") { @('after') + (Get-Content "$PSScriptRoot\parts.txt").Split(',') } else { 'after', 'work', 'others', 'stops', 'newer', 'last', 'three', 'held', 'message', 'folder', 'voice', 'locked' }
 foreach ($part in $parts) {
@@ -16,8 +26,9 @@ foreach ($part in $parts) {
         $why = if ((Get-Date) -gt $till) { 'had no end after 75 minutes' } elseif ($gone -gt 5) { 'has no script any more, and it did not say its end' }
         if (!$why -or (Test-Path "$out\$part.ended")) { continue }
         $run | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-        Add-Content "$out\report.txt" "         WRONG  $part $why" -Encoding UTF8; New-Item -ItemType File "$out\$part.ended" | Out-Null
+        Wrong "$part $why"; New-Item -ItemType File "$out\$part.ended" | Out-Null
     }
+    if (Test-Path "$out\$part.silent") { Wrong "$part broke off and could not say why: $(Get-Content "$out\$part.silent" -Raw)" }
 }
 # A folder that is there already would get the newer one inside it.
 Remove-Item -LiteralPath "$out\data" -Recurse -Force -ErrorAction SilentlyContinue

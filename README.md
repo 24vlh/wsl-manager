@@ -2,7 +2,7 @@
 
 WSL Manager puts Linux on a Windows PC and looks after it. One press installs Ubuntu, Debian or CentOS Stream, ready to use. After that the app opens it, backs it up, takes it back to an earlier day, moves it to another drive and helps when it doesn't start. It uses WSL, the part of Windows that runs Linux.
 
-**This version is 1.0.0-rc.1, a release candidate.** Everything that 1.0.0 is meant to do is in it. The complete test is still running, so there is no download yet. The [changelog](CHANGELOG.md) says what nobody has tried so far. It works on your real Linux, so keep a backup of files that you cannot replace.
+**This version is 1.0.0-rc.1, a release candidate.** Everything that 1.0.0 is meant to do is in it. The [changelog](CHANGELOG.md) says how it was tested and what nobody has tried so far. It works on your real Linux, so keep a backup of files that you cannot replace.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/pictures/list-dark.png">

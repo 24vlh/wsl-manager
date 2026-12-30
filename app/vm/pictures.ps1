@@ -8,6 +8,16 @@ if (!(Test-Path $app)) {
     [IO.Compression.ZipFile]::ExtractToDirectory("$here\screens.zip", $app)
     [void](New-Item -ItemType Directory -Force "$out\tour", "$out\review"); [IO.File]::WriteAllText($did, ''); [IO.File]::WriteAllText($report, '')
 }
+# Somebody may read the report meanwhile. Add-Content fails then, see Note in engine/vm/drive.ps1.
+function Note([string[]]$lines) {
+    for ($try = 1; ; $try++) {
+        try {
+            $to = New-Object IO.StreamWriter((New-Object IO.FileStream $report, 'Append', 'Write', 'ReadWrite'), (New-Object Text.UTF8Encoding $false))
+            try { $to.WriteLine($lines -join "`r`n") } finally { $to.Dispose() }
+            return
+        } catch { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 # The screen of a new VM has 1024 by 768 points. There the window is squeezed, and the pictures show less than on the PC of a person. "small.txt" leaves it, to see just that.
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -30,10 +40,10 @@ public static class Screens {
     public static void Back() { Usual(IntPtr.Zero, 0); }
 }
 '@
-if (!(Test-Path "$here\small.txt")) { $screen = [Screens]::Enlarge(); if ($screen -like 'too small*') { throw "The screen is $screen." }; if (!(Select-String -Path $report -Pattern '^Screen ' -Quiet)) { Add-Content $report "Screen $screen"; "Screen $screen" }; Start-Sleep 3 }
+if (!(Test-Path "$here\small.txt")) { $screen = [Screens]::Enlarge(); if ($screen -like 'too small*') { throw "The screen is $screen." }; if (!(Select-String -Path $report -Pattern '^Screen ' -Quiet)) { Note "Screen $screen"; "Screen $screen" }; Start-Sleep 3 }
 # The app itself can be open still, from a part of the test before, and so can the welcome window of WSL, which comes with the first Linux. Such a window lies over the one that is photographed.
 Get-Process 'WSL Manager', 'wslsettings' -ErrorAction SilentlyContinue | Stop-Process -Force
-$open = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "$($_.ProcessName) `"$($_.MainWindowTitle)`"" }) -join ', '; Add-Content $report "Open windows: $open"
+$open = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "$($_.ProcessName) `"$($_.MainWindowTitle)`"" }) -join ', '; Note "Open windows: $open"
 function Covered([string]$who) {
     # Whatever comes now would show it too. So a picture of the whole screen stays, and the run ends here.
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing

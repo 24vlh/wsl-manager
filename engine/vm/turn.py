@@ -155,7 +155,8 @@ def pictures(review=False):
             call('pull', '-FileName', 'covered.png', allow=(0, 1)); raise RuntimeError('A window of another program lies over the app. See covered.png.')
         for word, name in (('PLANTED', 'planted.png'), ('FIRST READY', 'first.zip'), ('LISTS READY', 'lists.zip')):
             if word in out: call('pull', '-FileName', name)
-        if 'REVIEW READY' in out:
+        # The script repeats its last lines, and the VM never writes over a file that was fetched already.
+        if 'REVIEW READY' in out and not (run / 'review.zip').exists():
             call('pull', '-FileName', 'review.zip'); say('review', digest(run / 'review.zip'))
             if review: return
         if 'GOING ON' not in out: break

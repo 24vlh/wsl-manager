@@ -1,7 +1,17 @@
 if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine') { throw 'Only for the test VM.' }
 # To learn how a Linux really fails. Each cause gets its own copy of Debian, so one doesn't hide another. Nothing here is good or wrong, it is only written down.
 $ErrorActionPreference = 'Continue'; $trial = 'C:\Trial'; $out = "$trial\Out"; $env:WSL_UTF8 = '1'; $clock = [Diagnostics.Stopwatch]::StartNew()
-function Say($text) { Add-Content "$out\broken.txt" ('{0,6:0.0} {1}' -f $clock.Elapsed.TotalSeconds, $text) -Encoding UTF8 }
+# Somebody may read this file meanwhile. Add-Content fails then, see Note in drive.ps1.
+function Say($text) {
+    $line = '{0,6:0.0} {1}' -f $clock.Elapsed.TotalSeconds, $text
+    for ($try = 1; ; $try++) {
+        try {
+            $to = New-Object IO.StreamWriter((New-Object IO.FileStream "$out\broken.txt", 'Append', 'Write', 'ReadWrite'), (New-Object Text.UTF8Encoding $false))
+            try { $to.WriteLine($line) } finally { $to.Dispose() }
+            return
+        } catch { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 function Try-Wsl($words, $limit = 60) {
     $info = New-Object Diagnostics.ProcessStartInfo 'wsl.exe', $words; $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
     $info.RedirectStandardInput = $true; $info.StandardOutputEncoding = [Text.Encoding]::UTF8; $info.StandardErrorEncoding = [Text.Encoding]::UTF8

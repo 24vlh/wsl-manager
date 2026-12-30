@@ -2,7 +2,7 @@
 
 ## 1.0.0-rc.1
 
-The first release candidate. Its complete test is running, so there is no download yet.
+The first release candidate.
 
 **What it is**
 
@@ -18,7 +18,8 @@ The first release candidate. Its complete test is running, so there is no downlo
 
 **How it was tested**
 
-The complete test is running. What it showed stands here before the release.
+- **On GitHub, each part on an empty computer.** The engine has 487 tests against a model of Windows and WSL. They cut off every job at every step, 36,041 times, and each time it was complete or undone afterwards. Then 69 of its rules were broken on purpose, and a test noticed each one. Every script for Linux ran in containers of the real Ubuntu 26.04 LTS, Debian 13 and CentOS Stream 10, also with everything that comes from the internet. The window with an invented PC passed 165 checks and was measured at every width in Wine, which runs Windows programs on Linux. Two builds from the same source gave the same file.
+- **In a clean Windows 11, with the file of this release.** The test starts on a PC without WSL and uses the app as a person does: the first Linux, every job, stops in the middle, ten ways in which a Linux breaks, an automatic backup on a locked PC, and the same on Ubuntu, Debian and CentOS. The page of the [release](https://github.com/24vlh/wsl-manager/releases/tag/v1.0.0-rc.1) says what it showed.
 
 **What to know**
 
@@ -31,4 +32,5 @@ The complete test is running. What it showed stands here before the release.
 - Install the same Linux a second time only when the first one is there. While the first still downloads, the second ends with an error. Nothing is lost, and **Try again** helps.
 - An automatic backup needs a PC that is on and a person who is signed in.
 - From an early preview, which had no folder `App`, copy only its folder `Data` into the new folder. Then turn **Messages from Windows** on again in **Settings**.
+- Small things that the next version corrects: **Repair WSL** can be pressed while a backup runs, and only then the app says that it has to wait. **Start afresh with your files…** shows "0 B" for a Linux that was downloaded before. In Romanian the title above the last backups is shortened while a page stands beside the list.
 - Not tried yet: a person who works with a screen reader, and a window that moves between two real monitors.

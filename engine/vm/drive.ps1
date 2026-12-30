@@ -5,7 +5,17 @@ $ErrorActionPreference = 'Stop'; $trial = 'C:\Trial'; $out = "$trial\Out"; $plac
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type -Namespace Try -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; $null = [Try.Screen]::SetProcessDPIAware()
 $A = [Windows.Automation.AutomationElement]; $T = [Windows.Automation.TreeScope]
-function Say($text) { $line = '{0,6:0.0} {1}' -f $clock.Elapsed.TotalSeconds, $text; Add-Content "$out\report.txt" $line -Encoding UTF8; $line }
+function Say($text) { $line = '{0,6:0.0} {1}' -f $clock.Elapsed.TotalSeconds, $text; Note $line; $line }
+# shown.ps1 reads the report while this script writes it. Add-Content fails as long as somebody reads, and because the word about it failed too, a whole part once ended in silence.
+function Note($line) {
+    for ($try = 1; ; $try++) {
+        try {
+            $to = New-Object IO.StreamWriter((New-Object IO.FileStream "$out\report.txt", 'Append', 'Write', 'ReadWrite'), (New-Object Text.UTF8Encoding $false))
+            try { $to.WriteLine($line) } finally { $to.Dispose() }
+            return
+        } catch { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+}
 # A failed point keeps what stood on the screen and which window had the keyboard. A menu closes when another window comes to the front, and later nobody could tell.
 $script:wrong = 0
 function Is($what, $good, $more = '') {
@@ -240,6 +250,9 @@ try {
             $till = $clock.Elapsed.TotalSeconds + 60; do { Start-Sleep 1; $said = (Texts) -join ' | ' } while ($said -like "*Debian isn't copied*" -and $clock.Elapsed.TotalSeconds -lt $till)
             Is 'after the answer nothing is open any more' ($said -notlike "*Debian isn't copied*") $said; $disks = @(Get-ChildItem 'C:\Linux', 'E:\Linux' -Recurse -Filter '*.vhdx*' -ErrorAction SilentlyContinue).FullName; Is 'no half copy is left' (@(Get-ChildItem $list -Name).Count -eq $had -and !($disks -like '*Debian-2*')) ($disks -join ', ')
         }
+        # Health looks into every Linux, so it notices a job that goes on although it was stopped: "Debian is busy with something else".
+        function Healthy($picture) { Press 'Health'; Start-Sleep 1; Press 'Check now'; Is 'everything works' (Until 'WSL works, from its disks to the internet' 200) ((Texts) -join ' | '); Picture $picture; Say ((Texts) -join ' | '); Press 'Linux' }
+        Part 'Health after the stopped copy' { Healthy '52-health' }
         Part 'The program ends in the middle of a backup' {
             Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Start-Sleep 12; Kill-App; Again; Picture '52-cut'; Say ((Texts) -join ' | ')
             Is 'the open backup is offered' (Until 'Debian has no new backup' 20) ((Texts) -join ' | '); $null = Answer 'Continue' 20; Is 'it goes on and ends well' (Until 'Debian is backed up' 600) ((Texts) -join ' | '); Is 'one more backup is there' ((Backups).Count -eq $before + 1) ((Backups).Name -join ', '); Picture '53-went-on'
@@ -328,6 +341,7 @@ try {
             try { Start-Process "$trial\Locked\WSL Manager.exe" } catch { Is 'the locked copy starts' $false $_.Exception.Message }; Start-Sleep 12; Picture '72-locked'; Say ((Texts) -join ' | '); Is 'it opens and says that nothing is saved there' ((Texts) -join ' ' -match 'can be saved in the folder') ((Texts) -join ' | '); Is 'the list is there all the same' ([bool](Named 'Install Linux*') -and ((Texts) -join ' ') -match 'Debian') ((Texts) -join ' | ')
             Menu 'Debian' 'Back up now'; Is 'no work begins, and it says what helps' (Until 'move its folder' 30) ((Texts) -join ' | '); Picture '73-locked-work'; Kill-App; $null = & icacls.exe "$trial\Locked" /remove:d $env:USERNAME; $null = & icacls.exe "$trial\Locked" /reset /T /C /Q; Remove-Item "$trial\Locked" -Recurse -Force; Again
         }
+        Part 'Health at the end' { Healthy '78-health' }
         Part 'Starting' { foreach ($i in 1, 2, 3) { Kill-App; Again }; Say "      memory $([math]::Round((Get-Process 'WSL Manager').WorkingSet64 / 1MB)) MB, the folder $([math]::Round((Get-ChildItem "$trial\App" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB" }
         Say "      wrong lines in the log: $(@((Log) -match 'Error|Exception|Unexpected').Count)"; (Log) -match 'Error|Exception|Unexpected' | Select-Object -First 20 | ForEach-Object { Say "      $_" }
     }
@@ -739,10 +753,12 @@ try {
         Press 'Open'; Start-Sleep 8; Picture '9-opened'
         Is 'Open brings a window of Linux' (@(Get-Process -Name wsl -ErrorAction SilentlyContinue).Count -gt 0) $before
     }
+    $whole = $true
 }
-catch { Is $part $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
-# Whatever happened, the next part begins at once.
+catch { Is $part $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"; $whole = $true }
+# Whatever happened, the next part begins at once. A part that could not even say what stopped it leaves a file, and later.ps1 says it.
 finally {
+    if (!$whole) { Set-Content "$out\$part.silent" "$($Error[0])" }
     Copy-Item "$place\Data\log.txt" "$out\log-$part.txt" -ErrorAction SilentlyContinue
     New-Item -ItemType File "$out\$part.ended" -Force | Out-Null
 }
