@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One turn in a free test VM: turn.py NUMBER, after pack.sh NUMBER. Results go to WORK/runs/NUMBER/.
-First the pictures of the window as app/build.sh made it last, then the real engine when cli.zip of this run is there. "pictures" as a second word: only these. "screens=A,B" after it: only of these screens. "review" after it: only those of every screen by itself. "checks" after it: only the checks, without pictures. "taken" after it: without those that "review" takes, because a run of the same build has them already. "keep" after it: a stop leaves the VM on and reserved, so that the same words with "again" go on with what is there. "small" after it: on the small screen that a new VM has. "plant" after it: first a window of another program lies over the app on purpose, and the pictures have to notice it. "engine": without them. "short" after it: only what the last run did not prove. "stick": only the sticks. "fresh": only the first Linux on a Windows without WSL, by the command line. "first": the same through the real window, then every job. "parts=A,B" behind it: only these parts of the jobs. "again" behind it: a run that lost its connection goes on in the VM that it still has. "complete": everything once, that is a round. "steps=A,B" behind it: only these of its steps, in this order: first, review, window, screens, engine. "complete again" goes on where such a turn was and repeats nothing.
+First the pictures of the window as app/build.sh made it last, then the real engine when cli.zip of this run is there. "pictures" as a second word: only these. "screens=A,B" after it: only of these screens. "review" after it: only those of every screen by itself. "checks" after it: only the checks, without pictures. "taken" after it: without those that "review" takes, because a run of the same build has them already. "keep" after it: a stop leaves the VM on and reserved, so that the same words with "again" go on with what is there. "small" after it: on the small screen that a new VM has. "plant" after it: first a window of another program lies over the app on purpose, and the pictures have to notice it. "engine": without them. "short" after it: only what the last run did not prove. "stick": only the sticks. "fresh": only the first Linux on a Windows without WSL, by the command line. "first": the same through the real window, then every job. "parts=A,B" behind it: only these parts of the jobs. "points=PART:Name|Name" behind that: only these points of one part, by their names in drive.ps1. "again" behind it: a run that lost its connection goes on in the VM that it still has. "complete": everything once, that is a round. "steps=A,B" behind it: only these of its steps, in this order: first, review, window, screens, engine. "complete again" goes on where such a turn was and repeats nothing.
 Stops at the first reply that isn't right and says so. Never repeats a command. What it started, it ends."""
 import hashlib, json, os, subprocess, sys, time, zipfile
 from pathlib import Path
@@ -11,7 +11,7 @@ here = Path(__file__).resolve().parent; files = work / 'files'
 cvm = os.environ.get('CVM') or sys.exit('Name the program that controls the VM: CVM=FILE')
 system = 'engine'; number = sys.argv[1]
 run = work / 'runs' / number
-app = copy / 'app'; only = 'pictures' in sys.argv[2:]; SCREENS = next((word[8:] for word in sys.argv[2:] if word.startswith('screens=')), ''); PARTS = next((word[6:] for word in sys.argv[2:] if word.startswith('parts=')), ''); bare = 'engine' in sys.argv[2:] or 'fresh' in sys.argv[2:] or 'first' in sys.argv[2:]
+app = copy / 'app'; only = 'pictures' in sys.argv[2:]; SCREENS = next((word[8:] for word in sys.argv[2:] if word.startswith('screens=')), ''); PARTS = next((word[6:] for word in sys.argv[2:] if word.startswith('parts=')), ''); POINTS = next((word[7:] for word in sys.argv[2:] if word.startswith('points=')), ''); bare = 'engine' in sys.argv[2:] or 'fresh' in sys.argv[2:] or 'first' in sys.argv[2:]
 if 'complete' in sys.argv[2:] and not (run / 'cli.zip').exists(): sys.exit('pack.sh NUMBER first')
 if (run / 'result.zip').exists() or only and (run / 'pictures.zip').exists(): sys.exit('This run is done')
 run.mkdir(parents=True, exist_ok=True)
@@ -48,10 +48,14 @@ def first(rest=True):
     own = ('first.ps1', 'drive.ps1', 'broken.ps1', 'allow.ps1')
     for name in own: (run / name).write_bytes((here / name).read_bytes())
     if PARTS: (run / 'parts.txt').write_text(PARTS)
+    # A name that no part has would leave everything out without a word.
+    part, _, points = POINTS.partition(':'); points = [name for name in points.split('|') if name]; some = f'only-{part}.txt'
+    if strange := [name for name in points if f"Part '{name}'" not in (here / 'drive.ps1').read_text()]: sys.exit(f'drive.ps1 has no such point: {", ".join(strange)}')
+    if points: (run / some).write_text('\n'.join(points))
     # A version from before, when files/earlier.zip is there: its data has to go on working in the new one.
     earlier = files / 'earlier.zip'
     if earlier.exists(): (run / earlier.name).unlink(missing_ok=True); os.link(earlier, run / earlier.name)
-    for name in ('app.zip', *(['earlier.zip'] if earlier.exists() else []), *own, *(['parts.txt'] if PARTS else [])): push(name)
+    for name in ('app.zip', *(['earlier.zip'] if earlier.exists() else []), *own, *(['parts.txt'] if PARTS else []), *([some] if points else [])): push(name)
     (run / earlier.name).unlink(missing_ok=True)
     ready()
     # Windows can install its own updates at the same time, and then it needs several minutes to get ready.

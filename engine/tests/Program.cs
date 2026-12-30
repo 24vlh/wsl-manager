@@ -1900,6 +1900,18 @@ await Test("a backup that is stopped lets go of its file at once, and nothing is
         target.Close();
         await Task.Delay(300);
         Check(target.Late == 0 && then < 30_000_000, $"{target.Late} parts came after the end.");
+        // The same while a part is on its way to the drive. The end has to wait for this one, and the two behind it stay away. Without a certain moment a slow computer stops between two parts, and nobody would notice a file that is closed too early.
+        using var drive = new Slow { Holds = 2, Breaks = full == 1 };
+        var whole = new Pack(drive);
+        await whole.WriteAsync(Bytes(6, 4 << 22));
+        await drive.Held;
+        var end = whole.DisposeAsync().AsTask();
+        bool waits = !end.IsCompleted;
+        drive.Go();
+        await end;
+        drive.Close();
+        Check(waits, "The end did not wait for the part that was on its way.");
+        Check(drive.Late == 0 && drive.Writes == 2, $"{drive.Late} parts came after the end, {drive.Writes} in all.");
     }
     Listen("After a stop");
 });

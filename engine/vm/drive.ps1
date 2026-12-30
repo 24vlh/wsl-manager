@@ -104,8 +104,8 @@ function Home2 {
     for ($i = 0; $i -lt 3 -and (Free (Texts)); $i++) { }
     foreach ($name in 'Cancel', 'Not now', 'Close the panel', 'Back') { if (Named $name) { Press $name; Start-Sleep 1 } }
 }
-# only.txt can name the parts of a job that are wanted, one in a line. Without it all run.
-$script:only = @(Get-Content "$trial\only.txt" -ErrorAction SilentlyContinue)
+# only.txt can name the parts of a job that are wanted, one in a line, and only-PART.txt those of one job. Without them all run.
+$script:only = @(Get-Content "$trial\only-$part.txt", "$trial\only.txt" -ErrorAction SilentlyContinue)
 function Part($name, [scriptblock]$do) { if ($only -and $name -notin $only) { return }; Say "== $name"; $script:missed = $false; try { Home2; $script:missed = $false; & $do } catch { Is $name $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" } }
 function Menu($linux, $item) { Press "More for $linux"; Start-Sleep 1; Press $item; Start-Sleep 2 }
 function Once { @((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object Name -Like 'WSL Manager*') }

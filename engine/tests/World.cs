@@ -826,13 +826,20 @@ internal sealed class Slow : MemoryStream
     private bool isOver;
     public bool Breaks { get; init; }
     public int Late { get; private set; }
+    /// <summary>The number of the write that stays under way until Go. Then a stop falls into it for certain, on every computer.</summary>
+    public int Holds { get; init; }
+    public int Writes { get; private set; }
+    public Task Held => held.Task;
+    public void Go() => go.TrySetResult();
+    private readonly TaskCompletionSource held = new(TaskCreationOptions.RunContinuationsAsynchronously), go = new(TaskCreationOptions.RunContinuationsAsynchronously);
     /// <summary>What was written, also after the end.</summary>
     public override long Length => written;
     private long written;
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken stop = default)
     {
-        await Task.Delay(40, stop).ConfigureAwait(false);
+        if (++Writes == Holds) { held.SetResult(); await go.Task.ConfigureAwait(false); }
+        else await Task.Delay(40, stop).ConfigureAwait(false);
         if (isOver) { Late++; throw new ObjectDisposedException("file"); }
         if (Breaks && written > 0) throw new IOException("The drive is gone.");
         written += data.Length;

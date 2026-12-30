@@ -36,7 +36,7 @@ The window with an invented PC runs with Wine in a container of Podman, without 
 
 Wine draws the window, moves the focus and hears the keyboard, so a flow that fails there fails in Windows too. It has no client for screen readers. `app/WslManager.Tests/InWine.cs` asks each control for its name and its action directly. So Wine says nothing about how Windows reads a panel out, about which window is in front, about the fonts of Windows or about its messages. The same checks run on a real Windows before a release.
 
-A part that ends with `FirstFontFamily` in its text found no font at the start. That happened once in several hundred starts and its cause is open, so write down when it comes again.
+Three times in some hundred starts Wine itself fell over: twice WPF found no font, once Wine ran at address 0. No check had failed then, and the cause is open. `app/wine.sh` knows these texts, runs such a part once more from its beginning and says so, with everything that the first try wrote. It does this only when no check had found a fault before the fall. That, a second fall and everything else counts as a fault at once.
 
 ## On a real Windows
 
@@ -66,7 +66,7 @@ Each number is one turn with its own folder. `complete` does all of this, also a
 4. **Every screen** with sample data, and every check that Wine runs too.
 5. **The engine on three systems** by its command, with two sticks that go away and come back.
 
-`first` does only the parts 1 to 3, and `parts=NAME,NAME` behind it some of them. `pictures` does only part 4, `pictures review` only the pictures of each screen by itself, and `pictures small` leaves the small screen of a new machine as it is. `complete steps=NAME,NAME` takes only these steps in this order: `first`, `review`, `window`, `screens` and `engine`, where `review` brings only the pictures of each screen by itself. When the connection breaks, `again` behind the same words goes on where the turn was and repeats nothing.
+`first` does only the parts 1 to 3, and `parts=NAME,NAME` behind it some of them. `points=PART:NAME|NAME` behind that repeats single points of one part. `pictures` does only part 4, `pictures review` only the pictures of each screen by itself, and `pictures small` leaves the small screen of a new machine as it is. `complete steps=NAME,NAME` takes only these steps in this order: `first`, `review`, `window`, `screens` and `engine`, where `review` brings only the pictures of each screen by itself. When the connection breaks, `again` behind the same words goes on where the turn was and repeats nothing.
 
 A script that needs the desktop is started by `shown.ps1`, a task of Windows' own PowerShell. That opens a window for a moment, and a menu that is open just then closes. So the jobs of the window run in one go, and nothing else starts on the desktop meanwhile. `shown.ps1` only reads their report every few minutes. They write it with a function of their own, because `Add-Content` fails while somebody reads the file. A part that breaks off without a word is named in the report, and the next one begins. Defender and the updates of Windows stay on, because a person has them too.
 

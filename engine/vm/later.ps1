@@ -14,6 +14,8 @@ function Wrong($what) {
 }
 # parts.txt can name fewer of them. "after" always comes first.
 $parts = if (Test-Path "$PSScriptRoot\parts.txt") { @('after') + (Get-Content "$PSScriptRoot\parts.txt").Split(',') } else { 'after', 'work', 'others', 'stops', 'newer', 'last', 'three', 'held', 'message', 'folder', 'voice', 'locked' }
+# only-PART.txt can name fewer points of one part. drive.ps1 looks for it beside itself.
+Copy-Item "$PSScriptRoot\only-*.txt" $trial
 foreach ($part in $parts) {
     if (Test-Path "$out\no-restart") { break }
     $script = if ($part -eq 'broken') { "$trial\broken.ps1" } else { "$trial\drive.ps1" }
