@@ -1,0 +1,28 @@
+name: Something does not work
+description: The app says something wrong, does the wrong thing or stops
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version of WSL Manager, of Windows, of WSL and of your Linux
+      description: The last part of Settings names the app. The command wsl --version names WSL and Windows.
+      placeholder: 1.0.0-rc.1, Windows 11 25H2, WSL 3.0.5, Debian 13
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do, what happened, and what did you expect?
+      description: Copy the message of the app if there is one. Leave out names of private files and folders, passwords and keys, also in pictures and in the file that Settings makes for whoever helps you.
+    validations:
+      required: true
+  - type: dropdown
+    id: files
+    attributes:
+      label: Can you still reach your files in Linux?
+      options:
+        - "Yes"
+        - "No"
+        - I have not tried
+    validations:
+      required: true

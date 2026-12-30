@@ -1,0 +1,11 @@
+<Project>
+  <Import Project="../Directory.Build.props"/>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)out/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)out/bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <!-- The same source gives the same file in every folder, and no path of this PC gets into it. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/app/</PathMap>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <BundledNETCoreAppPackageVersion>10.0.16</BundledNETCoreAppPackageVersion>
+  </PropertyGroup>
+</Project>

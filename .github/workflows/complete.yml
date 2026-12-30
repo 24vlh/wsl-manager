@@ -1,0 +1,289 @@
+# The complete test of TESTING.md on the computers of GitHub, as far as they can show it. Its parts run side by side, each on a computer of its own.
+# They have no WSL and no desktop of Windows. What only those can show is tested in a virtual machine with Windows 11 before a release.
+#
+# It runs after a push to a branch such as test/1.0.0, before the source reaches the main branch, and by hand. It never publishes, tags or commits.
+name: Complete test
+
+on:
+  push:
+    branches: ['test/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # A failure before a pipe counts as well.
+    shell: bash
+
+jobs:
+  engine:
+    name: Engine, part ${{ matrix.part }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Cut off every job at every step
+        run: |
+          bash engine/check.sh "$PART/4" 2>&1 | tee "engine-$PART.txt"
+          grep passed "engine-$PART.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-${{ matrix.part }}
+          path: engine-${{ matrix.part }}.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  whole:
+    name: Engine, all parts together
+    needs: engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: engine-*
+          merge-multiple: true
+          path: parts
+
+      - name: Count whether every test ran once
+        run: |
+          bash engine/whole.sh parts/*.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+  systems:
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [Debian, Ubuntu, CentOS]
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Meet the real shell and tools, without a network
+        run: |
+          bash engine/systems.sh "$SYSTEM" 2>&1 | tee "system-$SYSTEM.txt"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: system-${{ matrix.system }}
+          path: system-${{ matrix.system }}.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The servers of others can be away. So this one starts only by hand and holds back no source.
+  internet:
+    name: ${{ matrix.system }}, with everything from the internet
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [Debian, Ubuntu, CentOS]
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Add the developer tools and update all programs
+        run: |
+          bash engine/systems.sh "$SYSTEM" --online 2>&1 | tee "internet-$SYSTEM.txt"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: internet-${{ matrix.system }}
+          path: internet-${{ matrix.system }}.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  window:
+    name: Window, every check in Wine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Use the window as a person does
+        run: |
+          PARTS=4 bash app/wine.sh 2>&1 | tee window.txt
+          tail -n 2 window.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window
+          path: window.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  widths:
+    name: Window, every width, part ${{ matrix.part }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Measure every screen at every width
+        run: |
+          PARTS=4 SHARE="$PART/4" bash app/wine.sh widths 2>&1 | tee "widths-$PART.txt"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: widths-${{ matrix.part }}
+          path: widths-${{ matrix.part }}.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  rules:
+    name: Broken rules, part ${{ matrix.part }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Break each rule and expect a test to fail
+        run: |
+          PARTS=2 python3 engine/break-rules.py "$PART/4" 2>&1 | tee "rules-$PART.txt"
+          tail -n 1 "rules-$PART.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rules-${{ matrix.part }}
+          path: rules-${{ matrix.part }}.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  build:
+    name: Build ${{ matrix.turn }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        turn: [first, second]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Build and pack
+        shell: pwsh
+        run: |
+          ./.github/build.ps1 -Runtime win-x64
+          git diff --exit-code
+          if ($LASTEXITCODE) { throw 'The build changed files of the repository.' }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.turn }}
+          path: artifacts/release/
+          if-no-files-found: error
+          retention-days: 14
+
+  same:
+    name: Both builds are the same
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: builds
+
+      - name: Compare both archives
+        run: |
+          cat builds/build-first/SHA256SUMS.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          for build in first second; do (cd "builds/build-$build" && sha256sum -c SHA256SUMS.txt); done
+          diff -r builds/build-first builds/build-second

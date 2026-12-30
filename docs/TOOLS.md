@@ -1,0 +1,27 @@
+# Developer tools: how the app uses the Linux part of `wsl`
+
+In WSL Manager a person ticks single tools, or chooses a complete setup for one kind of work. What a tool needs comes along, and the app says so before. The work is done by the scripts of the project `wsl`, so both leave the same state.
+
+**The copy.** `engine/src/Engine/Linux/tools/` holds the scripts of `wsl` unchanged, with their digests in `SHA256SUMS`. `python3 -B engine/tools.py take` copies them from `wsl`. Every build checks the digests and says when `wsl` has other ones. Take the final ones before a candidate.
+
+| Folder | What it does |
+| --- | --- |
+| `ubuntu`, `debian`, `centos` | `bootstrap-wsl.sh` with `system.sh`: single tools, the complete setup, its check, the look of the command line and the guard for pnpm. The keys of Microsoft and Anthropic sign their packages |
+| `git` | The name, the address and the settings of Git, and the key that signs |
+| `tooling` | Codex and its sandbox, the browsers for tests, the Android SDK |
+
+**The versions.** Each script is made for one version of its system, and its `system.sh` says which: Ubuntu 26.04 LTS, Debian 13 and CentOS Stream 10. In any other Linux the app says that a person installs tools there themselves.
+
+| Call | What it does |
+| --- | --- |
+| `bootstrap-wsl.sh --user=NAME --have --events` | Changes nothing. One line for each tool: `step` is the tool, `state` is `there` or `missing`, `amount` is the download in bytes, 0 when unknown, `message` is the version |
+| `bootstrap-wsl.sh --user=NAME --tools=git,node --events` | Adds these. What the login can start already stays as it is, unless `--update` stands there too. Running it again goes on or repairs. It counts from 0 to 100 for each tool, and the app joins that to one bar |
+| `bootstrap-wsl.sh --user=NAME --tools=… --verify --events` | `ok` or `wrong` for each one: the login can really start it |
+| `bootstrap-wsl.sh --user=NAME --access=linux`, `core` or `full` | The complete setup. With `--verify` it changes nothing and says for each part whether it is right |
+| `bootstrap-wsl.sh --stop` | Ends a running one after its present step |
+
+**What single tools leave alone:** logins, rights, passwords, `wsl.conf`, the prompt, and the versions of all other programs. The complete setup changes some of these, and its panel names each one first. `bash engine/systems.sh --online` proves both in the three real systems.
+
+**How the app calls it** (`engine/src/Engine/Tools.cs`, `Extra.cs`, `Linux/tools.sh`, `extra.sh`, `git.sh`): it puts the files, checked by SHA-256, into a new folder below `/run` that only root can read, starts the script as root, reads its lines, and deletes the folder. What belongs to the person, such as the settings of Git, runs with their login. After a crash it calls it again.
+
+**Its exit codes:** 0 done, 10 no internet, 11 the server refuses, 12 no room, 13 busy, 14 the check failed, 15 stopped, 1 anything else.

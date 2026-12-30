@@ -1,0 +1,159 @@
+# Builds a portable Windows application, checks it and keeps the checked files with the run for 30 days.
+# It never publishes, tags or commits. The owner does that by hand with the files of a passed run.
+#
+# To use it in another application:
+#   1. Copy this file and change only the values of the application below.
+#      An application without an ARM64 version has runtime: [win-x64].
+#      ANY_PROCESSOR is optional. It names one program in the ZIP that is the same for every processor, such as a small starter.
+#   2. Add global.json with the exact .NET SDK and "rollForward": "disable".
+#      With another value GitHub may use a newer SDK, which can ask for other packages than the lock files.
+#   3. Add .github/build.ps1. It builds for the runtime it is given and puts the ZIP in artifacts/release.
+#      The name of the ZIP ends with the runtime, such as -win-x64.zip.
+#   4. With an ARM64 version, add .github/check.ps1 with the application's own checks.
+#
+# In a private repository every minute counts against the account, so a push starts nothing there. Start it by hand, once for a finished candidate.
+# In a public repository it also runs after every push to the main branch.
+#
+# GitHub starts only the ARM64 program. The x64 program is started and tested outside GitHub.
+name: Windows
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    # Checked before a computer is reserved. When GitHub does not say that the repository is public, nothing starts.
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.visibility == 'public'
+
+    # The values of the application
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [win-x64]
+    env:
+      PROGRAM: wsl-manager/WSL Manager.exe
+      TITLE: WSL Manager
+      # The run fails above these limits. The size is that of the unpacked ZIP.
+      MAX_SIZE_MB: 200
+      MAX_START_SECONDS: 5
+      MAX_MEMORY_MB: 150
+
+      # The same for every application from here on
+      RUNTIME: ${{ matrix.runtime }}
+    name: ${{ matrix.runtime }}
+    # This application is built on Linux, and its engine is tested there.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          check-latest: false
+
+      - name: Build and pack
+        run: |
+          ./.github/build.ps1 -Runtime $env:RUNTIME
+          git diff --exit-code
+          if ($LASTEXITCODE) { throw 'The build changed files of the repository, such as a package lock.' }
+
+      - name: Unpack and check the files
+        run: |
+          $release = Get-ChildItem artifacts/release -File
+          $zip = @($release | Where-Object Name -Like "*-$env:RUNTIME.zip")
+          if ($zip.Count -ne 1) { throw "Expected one ZIP for $env:RUNTIME, found $($zip.Count)." }
+          $app = Join-Path $env:RUNNER_TEMP 'app'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $app
+          if (-not (Test-Path -LiteralPath (Join-Path $app $env:PROGRAM))) { throw "$env:PROGRAM is not in the ZIP." }
+          $expected = @{ 'win-x64' = 0x8664; 'win-arm64' = 0xAA64 }[$env:RUNTIME]
+          foreach ($file in Get-ChildItem $app -Recurse -File -Filter *.exe) {
+            $bytes = [IO.File]::ReadAllBytes($file.FullName)
+            $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 60) + 4)
+            # Windows marks a .NET program for every processor in the same way as a 32-bit one.
+            $any = $env:ANY_PROCESSOR -and $file.FullName -eq (Join-Path $app $env:ANY_PROCESSOR)
+            if ($machine -ne ($any ? 0x14C : $expected)) { throw "$($file.Name) is not built for $($any ? 'every processor' : $env:RUNTIME)." }
+          }
+          $size = [Math]::Round((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          $sums = $release | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" }
+          [IO.File]::WriteAllText("$PWD/artifacts/release/SHA256SUMS-$env:RUNTIME.txt", ($sums -join "`n") + "`n")
+          $fence = '```'
+          "$fence`n$($sums -join "`n")`n$fence`n`n| $env:RUNTIME | Measured | Limit |`n| --- | --- | --- |`n| Size | $size MB | $env:MAX_SIZE_MB MB |" >> $env:GITHUB_STEP_SUMMARY
+          $sums
+          "$size MB unpacked"
+          if ($size -gt [double]$env:MAX_SIZE_MB) { throw "The program is larger than $env:MAX_SIZE_MB MB." }
+
+      - name: Start and close the program
+        if: matrix.runtime == 'win-arm64'
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $path = Join-Path $env:RUNNER_TEMP 'app' $env:PROGRAM
+          # The first start is slower. The later ones show what a person sees every day.
+          foreach ($round in 'First start', 'Second start', 'Third start') {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $app = Start-Process -FilePath $path -WorkingDirectory (Split-Path $path) -PassThru
+            $null = $app.Handle
+            try {
+              while ($app.MainWindowHandle -eq 0) {
+                if ($app.HasExited) { throw "The program ended with code $($app.ExitCode)." }
+                if ($watch.Elapsed.TotalSeconds -gt 60) { throw 'No window after 60 seconds.' }
+                Start-Sleep -Milliseconds 25
+                $app.Refresh()
+              }
+              $null = $app.WaitForInputIdle(30000)
+              $seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 2)
+              Start-Sleep -Seconds 2
+              $app.Refresh()
+              $memory = [Math]::Round($app.WorkingSet64 / 1MB)
+              if ($app.MainWindowTitle -ne $env:TITLE) { throw "The window is called '$($app.MainWindowTitle)'." }
+              if (-not $app.Responding) { throw 'The window does not respond.' }
+              $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+              $buttons = $window.FindAll('Descendants', [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::IsKeyboardFocusableProperty, $true)).Count
+              if ($buttons -eq 0) { throw 'The window has nothing to use.' }
+              $null = $app.CloseMainWindow()
+              if (-not $app.WaitForExit(10000)) { throw 'The program does not close.' }
+              if ($app.ExitCode -ne 0) { throw "The program closed with code $($app.ExitCode)." }
+            }
+            finally { if (-not $app.HasExited) { $app.Kill() } }
+            "| $round | $seconds s, $memory MB memory | $env:MAX_START_SECONDS s, $env:MAX_MEMORY_MB MB |" >> $env:GITHUB_STEP_SUMMARY
+            "${round}: $seconds s, $memory MB memory, $buttons controls to use"
+            if ($seconds -gt [double]$env:MAX_START_SECONDS) { throw "It started slower than $env:MAX_START_SECONDS seconds." }
+            if ($memory -gt [double]$env:MAX_MEMORY_MB) { throw "It used more than $env:MAX_MEMORY_MB MB." }
+          }
+
+      - name: Run the application's own checks
+        if: matrix.runtime == 'win-arm64'
+        run: ./.github/check.ps1 -Program (Join-Path $env:RUNNER_TEMP 'app' $env:PROGRAM)
+
+      - name: Make sure that the checked files are unchanged
+        run: |
+          foreach ($line in Get-Content "artifacts/release/SHA256SUMS-$env:RUNTIME.txt") {
+            $hash, $name = $line -split '  ', 2
+            if ((Get-FileHash -LiteralPath "artifacts/release/$name").Hash -ne $hash) { throw "$name has changed." }
+          }
+
+      - name: Keep the checked files with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.runtime }}
+          path: artifacts/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

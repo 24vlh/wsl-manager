@@ -1,0 +1,60 @@
+# What the engine has and the window does not show, each with its reason. Read by Ways.cs, which also refuses a line that is not true any more.
+# Two spaces stand between a name and its reason.
+
+# Operations and facts that reach a person in another form
+Engine.OtherLinuxDisks  The window looks for disks and backups in one go, with FindLinux.
+Engine.Plans  The window asks for the plan of each Linux on its list, with PlanOf.
+Plan.Linux  The plan stands beside its Linux.
+Plan.Drive  The window shows the drive in the folder. This one is the number of the drive, by which the engine knows it again.
+Plan.Since  Only the engine needs it, to know when the next backup is due.
+Plan.Last  The window shows the newest backup itself, with its time.
+Plan.IsDue  Only the engine acts on it. The window says since when a backup waits.
+FoundDisk.Holds  The window reads it as IsLinux and IsUncertain.
+LinuxUse.Silent  The window reads it as IsKnown and says that nobody can tell what runs.
+LinuxUse.Unknown  It makes such an answer and is nothing to show.
+LinuxUse.Yes  The window hands the whole answer back with the yes of the person.
+RunningProgram.Keys  They tie the yes of a person to these programs and are numbers of Linux.
+JobProgress.Job  The number of a work, which the window gets with the work itself.
+JobProgress.CanStop  A stop always counts. In a step that can't be cut off, the window says that it stops until that step is over.
+StepProgress.IsAbout  The bar and its numbers go to their end either way.
+StepProgress.Seconds  The window measures the time itself, over the larger steps that it shows.
+FolderName.Files  The first five names in it. The window opens the folder itself.
+FolderName.Message  English words of the disk tool. The window has its own in both languages.
+FolderName.Image  The disk by which it is known again. The window shows its name.
+FolderName.Path  Where the folder really lies behind a link. The window shows the name that the person knows.
+FolderName.Locked  Only the disk tool acts on it.
+FolderName.Line  The number of the line in /etc/fstab. The window names the file.
+SshKey.Line  The key itself, for its removal. The window shows its owner, kind and fingerprint.
+Linux.DiskFile  The window shows the whole path, with Disk.
+LinuxData.Range  Numbers of the containers of a login. The window hands them back unchanged.
+LinuxData.Uid  A number of the login. The window shows its name.
+PodmanVolume.Labels  They go along into the new Linux, unchanged.
+PodmanVolume.Place  A folder inside of Podman. The volume has a name.
+HomeItem.IsFolder  A person chooses by the name and the size.
+
+# How the engine works inside. It is public only for its own tests
+Job.Engine  The engine to which a work belongs.
+Job.HasSwitched  The window reads it as CanGiveUp.
+Job.Steps  The window gets them with each change, in JobProgress.
+Step.*  A step from the inside, with the program that does it.
+Note.*  The file of a work, with which it goes on after an interruption.
+Kept.*  Numbers by which the engine knows its own backups again. The window shows the backups themselves.
+Plan.Format  The number of the form in which it is saved.
+
+# Words of the scripts that a program has no use for
+bootstrap-wsl--help  Help for someone who types it.
+codex-wsl-doctor--help  Help for someone who types it.
+git-config-defaults--help  Help for someone who types it.
+git-signing-setup--help  Help for someone who types it.
+npm-guard--help  Help for someone who types it.
+wsl-android-sdk--help  Help for someone who types it.
+wsl-test-tooling--help  Help for someone who types it.
+codex-wsl-doctor--report  The same as --status. The window takes --verify, which says the same and tries it.
+git-config-defaults--dry-run  It only prints commands. The window says in words what will be set.
+git-config-defaults--print  Another word for --dry-run.
+git-signing-setup--dry-run  It only prints commands. The window says in words what will be set.
+git-signing-setup--report  Git itself is asked, because this one prints text for a person.
+git-signing-setup--ssh-default  The window lists the keys, and the person chooses one.
+wsl-android-sdk--dry-run  It only prints commands. The window says before what will come and how large it is.
+wsl-android-sdk--sdk-root  The script chooses /opt/android-sdk for every login and tells other programs with ANDROID_HOME.
+wsl-test-tooling--dry-run  It only prints commands. The window says before what will come.

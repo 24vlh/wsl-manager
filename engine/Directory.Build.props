@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="../Directory.Build.props"/>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)out/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)out/bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <!-- The same source gives the same file in every folder, and no path of this PC gets into it. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/engine/</PathMap>
+  </PropertyGroup>
+</Project>

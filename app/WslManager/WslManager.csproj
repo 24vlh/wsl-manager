@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>App.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>WSL Manager</AssemblyName>
+    <RootNamespace>WslManager.App</RootNamespace>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- JSY Desktop publishes one folder that a person can carry along: this program at the top, every other file in App with .NET in it, and what the program writes in Data. -->
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <JsyPortable>true</JsyPortable>
+    <!-- Compiled for the processor before it is delivered, so the first window does not wait for that. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>false</TieredPGO>
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="JSY.Desktop.Wpf" Version="[$(JsyDesktop)]"/>
+    <FrameworkReference Update="Microsoft.WindowsDesktop.App" RuntimeFrameworkVersion="10.0.16" TargetingPackVersion="10.0.16"/>
+    <!-- The records of the engine. The window calls it only through IManager. -->
+    <ProjectReference Include="../../engine/src/Engine/Engine.csproj" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained"/>
+    <Resource Include="App.ico"/>
+    <!-- About shows every file in Licences. JSY Desktop adds its own, those of its fonts and those of .NET. -->
+    <EmbeddedResource Include="../../LICENSE" LogicalName="Licences/WSL Manager.txt"/>
+    <EmbeddedResource Include="Words/*.json" LogicalName="Words/%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="Help/**/*.md" LogicalName="Help/%(RecursiveDir)%(Filename)%(Extension)"/>
+  </ItemGroup>
+</Project>
