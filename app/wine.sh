@@ -21,18 +21,20 @@ one() { podman run --rm --network none --cap-drop all --security-opt no-new-priv
 fell() { grep -aqE 'page fault on execute access to 0+ |MS\.Internal\.Shaping\.TypefaceMap\.MapUnresolvedCharacters|FontFamily\.get_FirstFontFamily' "$1"; }
 # Only when no check had found a fault before the fall, because the second try could hide it. Every fault begins with a word in capitals, such as CUT, KEY or FAILED. The words that are left out here are none.
 found() { grep -aE '^[A-Z]{2,} ' "$1" | grep -avqE '^(REACHED|WANTED|TAKES|ELF|PE) '; }
+# What the computer and the container are like, because a fall can depend on them.
+like() { echo "$(grep -m 1 'model name' /proc/cpuinfo | cut -d: -f2-), $(nproc) processors, $(grep -m 1 '^flags' /proc/cpuinfo | grep -ow 'avx[0-9a-z_]*' | tr '\n' ' ')"; podman run --rm --network none $image sh -c 'grep -a "TrueType)\"=" /root/.wine/system.reg | sort -u; date' 8>&-; }
 part() {
   local said="$out/results/$1.txt"
   one "${mode[@]}" "$1/$many" > "$said" 2>&1; local code=$?
   if [ $code != 0 ] && fell "$said" && ! found "$said"; then
-    { sed 's/^/FELL    /' "$said"; echo "FELL    part $1 with $code. Wine fell over, and no check had found a fault. The part runs once more."; } > "$out/results/$1.fell"
+    { sed 's/^/FELL    /' "$said"; echo "FELL    part $1 with $code. Wine fell over, and no check had found a fault. The part runs once more."; like | sed 's/^/FELL    /'; } > "$out/results/$1.fell"
     one "${mode[@]}" "$1/$many" > "$said" 2>&1; code=$?
   fi
   echo "exit $code" >> "$said"
 }
 # A few checks by name need no share.
 case "${1:-widths}" in widths|pictures|review) ;; *) many=1;; esac
-running=0; share=${SHARE:-1/1}
+like | head -1; running=0; share=${SHARE:-1/1}
 [ "$share" = 1/1 ] || [ $# -gt 0 ] || { echo "The checks prove together that nothing was left out, so they stay on one computer." >&2; exit 1; }
 for part in $(seq "${share%/*}" "${share#*/}" $many); do
   part "$part" &
