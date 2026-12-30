@@ -64,6 +64,8 @@ internal sealed class Boxes(string home, bool isOnline = false) : IWsl
         var made = new Linux(Guid.NewGuid(), name, folder);
         await Good(["import", "--quiet", "-", Box(made.Id)], files, stop: stop);
         await Good(["run", "--detach", "--name", Box(made.Id), .. (string[])(isOnline ? ["--cap-add", "SYS_ADMIN"] : ["--network", "none"]), "--volume", kernel + ":/proc/sys/kernel/osrelease:ro", "--hostname", "PC", Box(made.Id), "sleep", "infinity"], stop: stop);
+        // A sandbox in the box mounts a /proc of its own. Many kernels allow that only where a whole one can be seen, and Podman covers parts of it. WSL covers nothing.
+        if (isOnline) await Good(["exec", Box(made.Id), "/bin/sh", "-c", "mkdir -p /dev/whole && mount -t proc proc /dev/whole"], stop: stop);
         File.WriteAllText(made.Disk, "The files are in " + Box(made.Id));
         look();
         lock (gate) list.Add(made);

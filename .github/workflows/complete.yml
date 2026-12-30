@@ -150,6 +150,7 @@ jobs:
 
       - name: Add the developer tools and update all programs
         run: |
+          podman --version
           bash engine/systems.sh "$SYSTEM" --online 2>&1 | tee "internet-$SYSTEM.txt"
 
       - name: Say what the kernel refused
