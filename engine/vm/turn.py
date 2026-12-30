@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One turn in a free test VM: turn.py NUMBER, after pack.sh NUMBER. Results go to WORK/runs/NUMBER/.
-First the pictures of the window as app/build.sh made it last, then the real engine when cli.zip of this run is there. "pictures" as a second word: only these. "screens=A,B" after it: only of these screens. "review" after it: only those of every screen by itself. "checks" after it: only the checks, without pictures. "small" after it: on the small screen that a new VM has. "plant" after it: first a window of another program lies over the app on purpose, and the pictures have to notice it. "engine": without them. "short" after it: only what the last run did not prove. "stick": only the sticks. "fresh": only the first Linux on a Windows without WSL, by the command line. "first": the same through the real window, then every job. "parts=A,B" behind it: only these parts of the jobs. "again" behind it: a run that lost its connection goes on in the VM that it still has. "complete": everything once, that is a round. "steps=A,B" behind it: only these of its steps, in this order: first, review, window, screens, engine. "complete again" goes on where such a turn was and repeats nothing.
+First the pictures of the window as app/build.sh made it last, then the real engine when cli.zip of this run is there. "pictures" as a second word: only these. "screens=A,B" after it: only of these screens. "review" after it: only those of every screen by itself. "checks" after it: only the checks, without pictures. "taken" after it: without those that "review" takes, because a run of the same build has them already. "keep" after it: a stop leaves the VM on and reserved, so that the same words with "again" go on with what is there. "small" after it: on the small screen that a new VM has. "plant" after it: first a window of another program lies over the app on purpose, and the pictures have to notice it. "engine": without them. "short" after it: only what the last run did not prove. "stick": only the sticks. "fresh": only the first Linux on a Windows without WSL, by the command line. "first": the same through the real window, then every job. "parts=A,B" behind it: only these parts of the jobs. "again" behind it: a run that lost its connection goes on in the VM that it still has. "complete": everything once, that is a round. "steps=A,B" behind it: only these of its steps, in this order: first, review, window, screens, engine. "complete again" goes on where such a turn was and repeats nothing.
 Stops at the first reply that isn't right and says so. Never repeats a command. What it started, it ends."""
 import hashlib, json, os, subprocess, sys, time, zipfile
 from pathlib import Path
@@ -137,7 +137,7 @@ def pictures(review=False):
     """All screens. "review": it ends as soon as those for the review are there, and the next call goes on behind them."""
     if 'screens.zip' not in noted('sent.json'):
         pack()
-        marks = [name + '.txt' for name in ('review', 'small', 'checks', 'plant') if name in sys.argv[2:]]
+        marks = [name + '.txt' for name in ('review', 'small', 'checks', 'taken', 'plant') if name in sys.argv[2:]]
         for name in marks: (run / name).write_text('yes')
         for name in (*marks, *(['only.txt'] if SCREENS else []), 'pictures.ps1', 'screens.zip'): push(name)
         (run / 'screens.zip').unlink()
@@ -240,7 +240,9 @@ try:
         if 'GOING ON' not in out: break
     call('pull', '-FileName', 'result.zip'); say('result', digest(run / 'result.zip'))
     ok = 'FINISHED' in out
-except RuntimeError as error: say(error)
+except RuntimeError as error:
+    say(error)
+    if 'keep' in sys.argv[2:] and only and not str(error).startswith('Only '): sys.exit('STILL MINE, as asked. Look at the cause, then go on with "again".')
 now = status()
 if now['pending']: sys.exit(f'STILL MINE, something is open: {now}')
 if now['state'] != 'Off': call('shutdown')

@@ -96,9 +96,20 @@ jobs:
           global-json-file: global.json
           check-latest: false
 
+      # Ubuntu confines the program that checks passwords by its path, also inside a container. CentOS lets only root read them, so sudo fails there. WSL has no such rule.
+      - name: Take away a rule of this computer that WSL does not have
+        if: matrix.system == 'CentOS'
+        run: |
+          if [ -f /etc/apparmor.d/unix-chkpwd ]; then sudo apparmor_parser --remove /etc/apparmor.d/unix-chkpwd; echo "The rule is gone."; else echo "There is no such rule."; fi
+
       - name: Meet the real shell and tools, without a network
         run: |
           bash engine/systems.sh "$SYSTEM" 2>&1 | tee "system-$SYSTEM.txt"
+
+      - name: Say what the kernel refused
+        if: failure()
+        run: |
+          sudo dmesg | grep -i denied | tail -n 20 || true
 
       - name: Keep what it said
         if: always()
@@ -131,9 +142,20 @@ jobs:
           global-json-file: global.json
           check-latest: false
 
+      # Ubuntu confines the program that checks passwords by its path, also inside a container. CentOS lets only root read them, so sudo fails there. WSL has no such rule.
+      - name: Take away a rule of this computer that WSL does not have
+        if: matrix.system == 'CentOS'
+        run: |
+          if [ -f /etc/apparmor.d/unix-chkpwd ]; then sudo apparmor_parser --remove /etc/apparmor.d/unix-chkpwd; echo "The rule is gone."; else echo "There is no such rule."; fi
+
       - name: Add the developer tools and update all programs
         run: |
           bash engine/systems.sh "$SYSTEM" --online 2>&1 | tee "internet-$SYSTEM.txt"
+
+      - name: Say what the kernel refused
+        if: failure()
+        run: |
+          sudo dmesg | grep -i denied | tail -n 20 || true
 
       - name: Keep what it said
         if: always()

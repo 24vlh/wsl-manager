@@ -81,7 +81,7 @@ rules = [
  ('wsl: a second repair begins beside one that runs', root / 'src/Engine/Windows.cs', '.Where(old => !IsHeld(old))', '', ['takes the place of one']),
  ('busy: nobody hears what is busy', engine, '("name", job.Note["name"]), ("waits"', '("waits"', ['takes the place of one']),
  ('download: stays for good', plans, '        Images.Clean();\n', '', ['a download stays a week']),
- ('download: goes while a work needs it', root / 'src/Engine/Images.cs', '.Where(path => !needed.Contains(path))', '', ['a download stays a week']),
+ ('download: goes while a work needs it', root / 'src/Engine/Images.cs', '.Where(path => !needed.Contains(Path.GetFileName(path)))', '', ['a download stays a week']),
  ('own folder: nobody hears that nothing can be saved there', plans, '? new Problem(Problem.AccessRefused, problem.Detail, ("folder", Data), ("own", "1")) : null', '? null : null', ['nothing can be saved']),
  ('own folder: the list waits for its note', disks, 'catch (Exception error) when (NoRoomHere(error) is not null) { }', 'catch (Exception error) when (error is null) { }', ['nothing can be saved']),
  ('window: a damaged disk shows no way back', window, ' or Problem.NoSpace or Problem.DiskDamaged)', ' or Problem.NoSpace)', ['repairs one that does not start']),

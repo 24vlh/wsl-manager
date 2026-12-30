@@ -23,7 +23,9 @@ public static class Screens {
         var now = Empty(); EnumDisplaySettingsW(null, -1, ref now); if (now.Width >= 1600 && now.Height >= 1000) return now.Width + " x " + now.Height;
         var best = Empty(); for (int i = 0; ; i++) { var one = Empty(); if (!EnumDisplaySettingsW(null, i, ref one)) break; if (one.Bits == 32 && one.Width <= 1920 && one.Height <= 1200 && one.Width * one.Height > best.Width * best.Height) best = one; }
         if (best.Width < 1600 || best.Height < 1000) return "too small, at most " + best.Width + " x " + best.Height;
-        int answer = ChangeDisplaySettingsW(ref best, 0); return answer == 0 ? best.Width + " x " + best.Height : "too small, Windows answered " + answer; }
+        // While the PC is very busy, Windows can refuse this for a moment.
+        int answer = -1; for (int i = 0; i < 20 && answer != 0; i++) { if (i > 0) System.Threading.Thread.Sleep(1500); answer = ChangeDisplaySettingsW(ref best, 0); }
+        return answer == 0 ? best.Width + " x " + best.Height : "too small, Windows answered " + answer; }
     [DllImport("user32.dll", EntryPoint = "ChangeDisplaySettingsW")] static extern int Usual(IntPtr none, int how);
     public static void Back() { Usual(IntPtr.Zero, 0); }
 }
@@ -54,10 +56,11 @@ if (Test-Path "$here\only.txt") { $env:ONLY_SCREENS = (Get-Content "$here\only.t
 $all = @(1..$parts | ForEach-Object { ,@("review `"$out\review`" $_/$parts") }) + @(1..$checks | ForEach-Object { ,@("checks $_/$checks") }) +
     @(0..($wide / 4 - 1) | ForEach-Object { $from = 4 * $_; ,@(1..4 | ForEach-Object { "widths $($from + $_)/$wide" }) }) + @(1..$keys | ForEach-Object { ,@("tour `"$out\tour`" $_/$keys") }) +
     @(1..$rest | ForEach-Object { ,@("pictures `"$out`" $_/$rest") })
-# "review.txt": only the pictures of every screen by itself. "checks.txt": only the checks, without a picture.
+# "review.txt": only the pictures of every screen by itself. "checks.txt": only the checks, without a picture. "taken.txt": a run of the same build has the pictures of every screen already.
 if (Test-Path "$here\review.txt") { $all = @($all | Where-Object { $_[0] -like 'review *' }) }
+if (Test-Path "$here\taken.txt") { $all = @($all | Where-Object { $_[0] -notlike 'review *' }) }
 if (Test-Path "$here\checks.txt") { $all = @($all | Where-Object { $_[0] -notlike 'review *' -and $_[0] -notlike 'pictures *' }) }
-$done = @(Get-Content $did); $bad = 0
+$done = @(Get-Content $did); $bad = 0; $second = "$here\second.txt"; if (!(Test-Path $second)) { [IO.File]::WriteAllText($second, '') }
 function Launch([string]$words) {
     $info = New-Object Diagnostics.ProcessStartInfo "$app\Checks.exe", $($words -replace '^checks ', '')
     $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true; $info.StandardOutputEncoding = [Text.Encoding]::UTF8; $info.WorkingDirectory = $here
@@ -81,11 +84,13 @@ foreach ($group in $left) {
         # A check of the window names the program that it met there.
         if (($lines -join "`n") -match 'Another window covers [^:]*: \S+ of (?!Checks |WSL Manager )(\S+) is at') { Covered $Matches[1] }
     }
+    # 99: a picture was not there within 30 seconds, which a busy PC can cause. The part runs once more, and both lines stay in the report.
+    if ($one.Process.ExitCode -eq 99 -and $group[0] -notin @(Get-Content $second)) { [IO.File]::AppendAllLines($second, [string[]]@($group[0])); "ONCE MORE $($one.Words)"; continue }
     [IO.File]::AppendAllLines($did, [string[]]@($group[0])); $done += $group[0]
 }
 if ($planted) { $planted.Kill(); throw 'A window lay over the app on purpose, and nobody noticed it.' }
-# What comes next on this desktop finds the screen as it was.
-[Screens]::Back()
+# What comes next on this desktop finds the screen as it was. Between two calls it stays, because each change is one that Windows can refuse.
+if (!@($all | Where-Object { $_[0] -notin $done }).Count) { [Screens]::Back() }
 # The pictures of the screens are fetched as soon as they are there. The rest goes on after that.
 if ((Test-Path "$out\review\*") -and !(Test-Path "$here\review.zip") -and !@($all | Where-Object { $_[0] -like 'review *' -and $_[0] -notin $done }).Count) { Compress-Archive "$out\review\*" "$here\review.zip"; 'REVIEW READY' }
 # The first ones are looked at before an hour of others follows, and the list of Linux systems is the picture of the README.

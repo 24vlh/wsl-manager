@@ -28,6 +28,7 @@ The complete test is running. What it showed stands here before the release.
 - It doesn't make, import, copy or unlock SSH keys, and it keeps no names of servers. It shows which keys open a Linux from another computer and can take that access away.
 - WSL can start on a substitute network, and then some connections between Windows and Linux break. **Health** says so and names the steps, but the app can't repair it yet. On one PC several restarts of Windows changed nothing before one brought the usual network back.
 - With the first Linux on a PC, WSL opens a window of its own with a welcome and links. It comes once and lies over the app. Close it, and the app is behind it.
+- Install the same Linux a second time only when the first one is there. While the first still downloads, the second ends with an error. Nothing is lost, and **Try again** helps.
 - An automatic backup needs a PC that is on and a person who is signed in.
 - From an early preview, which had no folder `App`, copy only its folder `Data` into the new folder. Then turn **Messages from Windows** on again in **Settings**.
 - Not tried yet: a person who works with a screen reader, and a window that moves between two real monitors.

@@ -13,6 +13,8 @@ namespace WslManager.Tests;
 internal sealed class Boxes(string home, bool isOnline = false) : IWsl
 {
     public string Root { get; } = Directory.CreateDirectory(Path.Combine(home, "pc")).FullName;
+    /// <summary>The scripts for developer tools work only inside WSL and know it by the name of its kernel. So a box says this name, also on a computer whose Linux is another one.</summary>
+    private readonly string kernel = Says(home, "6.18.0-microsoft-standard-WSL2");
     private readonly List<Linux> list = [];
     private readonly Dictionary<Guid, string> running = [];
     private readonly Lock gate = new();
@@ -37,6 +39,7 @@ internal sealed class Boxes(string home, bool isOnline = false) : IWsl
         var (code, _, wrong) = await Podman(arguments, input, output, stop);
         if (code != 0) throw new Problem(Problem.WindowsFailed, $"podman {arguments[0]}: {wrong}");
     }
+    private static string Says(string home, string kernel) { string file = Path.Combine(home, "kernel"); File.WriteAllText(file, kernel + "\n"); return file; }
     private static string Box(Guid id) => "box-" + id.ToString("N");
 
     public IReadOnlyList<Linux> List() { lock (gate) return [.. list]; }
@@ -60,7 +63,7 @@ internal sealed class Boxes(string home, bool isOnline = false) : IWsl
     {
         var made = new Linux(Guid.NewGuid(), name, folder);
         await Good(["import", "--quiet", "-", Box(made.Id)], files, stop: stop);
-        await Good(["run", "--detach", "--name", Box(made.Id), .. (string[])(isOnline ? ["--cap-add", "SYS_ADMIN"] : ["--network", "none"]), "--hostname", "PC", Box(made.Id), "sleep", "infinity"], stop: stop);
+        await Good(["run", "--detach", "--name", Box(made.Id), .. (string[])(isOnline ? ["--cap-add", "SYS_ADMIN"] : ["--network", "none"]), "--volume", kernel + ":/proc/sys/kernel/osrelease:ro", "--hostname", "PC", Box(made.Id), "sleep", "infinity"], stop: stop);
         File.WriteAllText(made.Disk, "The files are in " + Box(made.Id));
         look();
         lock (gate) list.Add(made);
