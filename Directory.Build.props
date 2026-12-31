@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- The version stands only here. The window shows it, the search for a newer one compares it, and app/pack.sh writes it into the name of the archive, with the number of the build behind it. Every build that somebody gets has its own number. The README names the same archive. -->
     <Version>1.0.0-rc.1</Version>
-    <PackedBuild>2</PackedBuild>
+    <PackedBuild>3</PackedBuild>
     <!-- The release of JSY Desktop that belongs to this version. app/packages.py fetches it and has the digests of its packages. -->
     <JsyDesktop Condition="'$(JsyDesktop)' == ''">1.0.0-rc.2.build.16</JsyDesktop>
     <Deterministic>true</Deterministic>

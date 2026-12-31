@@ -5,7 +5,8 @@ namespace WslManager.App;
 
 /// <summary>How one Linux is now, as far as it decides what the person can do with it.</summary>
 /// <remarks>Making: work makes it just now, or was cut off while it did. Nobody can open it yet.</remarks>
-public enum RowNow { Ready, Running, DiskMissing, DiskMoved, Broken, OldKind, BelongsToOther, Making }
+/// <summary>Saving: its automatic backup is being written, and WSL starts it again only afterwards.</summary>
+public enum RowNow { Ready, Running, Saving, DiskMissing, DiskMoved, Broken, OldKind, BelongsToOther, Making }
 
 /// <summary>A backup of one Linux. Without names the folders on other disks that it does not hold.</summary>
 /// <param name="Linux">The Linux that it was made of. It may be gone.</param>

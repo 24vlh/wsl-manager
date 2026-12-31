@@ -1,11 +1,13 @@
 param([string]$part)
+$called = $part
 if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine') { throw 'Only for the test VM.' }
 # Uses the real window like a person: it reads what stands there and presses buttons by their names.
 $ErrorActionPreference = 'Stop'; $trial = 'C:\Trial'; $out = "$trial\Out"; $place = "$trial\App"; $app = "$place\WSL Manager.exe"; $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type -Namespace Try -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; $null = [Try.Screen]::SetProcessDPIAware()
 $A = [Windows.Automation.AutomationElement]; $T = [Windows.Automation.TreeScope]
-function Say($text) { $line = '{0,6:0.0} {1}' -f $clock.Elapsed.TotalSeconds, $text; Note $line; $line }
+# It writes only into the report. A line that also went to the output became part of what a function gives back, and a list with a line and a "no" in it counts as a yes.
+function Say($text) { Note ('{0,6:0.0} {1}' -f $clock.Elapsed.TotalSeconds, $text) }
 # shown.ps1 reads the report while this script writes it. Add-Content fails as long as somebody reads, and because the word about it failed too, a whole part once ended in silence.
 function Note($line) {
     for ($try = 1; ; $try++) {
@@ -19,6 +21,8 @@ function Note($line) {
 # A failed point keeps what stood on the screen and which window had the keyboard. A menu closes when another window comes to the front, and later nobody could tell.
 $script:wrong = 0
 function Is($what, $good, $more = '') {
+    # Should a function ever give back more than its answer, the answer is the last of it.
+    if ($good -is [array] -and $good.Count -gt 1 -and $good[-1] -is [bool]) { $good = $good[-1] }
     Say "$(if ($good) { '  good  ' } else { '  WRONG ' }) $what$(if (!$good) { "  $more" })"
     if ($good -or ++$script:wrong -gt 25) { return }
     try { $has = $A::FocusedElement.Current; Say "        picture wrong-$script:wrong, the keyboard is in $((Get-Process -Id $has.ProcessId -ErrorAction SilentlyContinue).ProcessName) on '$($has.Name)'"; Picture "wrong-$script:wrong" } catch { Say "        no picture: $($_.Exception.Message)" }
@@ -49,10 +53,26 @@ function Texts { $w = Window; if ($w) { @($w.FindAll($T::Descendants, [Windows.A
 # By a part of its words, because numbers in them change.
 # After a button that was not there nothing can come of it, so the wait is short.
 $script:missed = $false
+# Whoever reads the report while a part waits sees for what, and what the app shows meanwhile.
+function Waiting($what, $from, $seconds) {
+    $gone = $clock.Elapsed.TotalSeconds - $from; if ($gone -lt $script:tell) { return }; $script:tell = $gone + 240
+    Say "      waits since $([int]$gone) s, at most $([int]$seconds) s, for: $what. Now: $(@(@(try { Texts } catch { }) -match '\d ?%|\d [MG]B| of \d|Step \d|minute|second' | Select-Object -First 3) -join ' / ')"
+}
+# The end of a long job in the app: its good words, or that it failed. Then nothing more comes, and the words of Linux behind "Show details" are gone with the next job. So they go into the report.
+function Ends($words, $seconds) {
+    $script:tell = 45; $from = $clock.Elapsed.TotalSeconds; $till = $from + $(if ($script:missed) { 15 } else { $seconds })
+    while ($clock.Elapsed.TotalSeconds -lt $till) {
+        $now = @(try { Texts } catch { })
+        if ($now -like "*$words*") { return $true }
+        if ($now -like 'Failed*' -and $now -like 'Show details*') { Press 'Show details'; Start-Sleep 2; Say "      details: $((Texts) -join ' | ')"; return $false }
+        Waiting $words $from $seconds; Start-Sleep 1
+    }
+    return $false
+}
 function Until($words, $seconds) {
     if ($script:missed) { $seconds = [Math]::Min($seconds, 15) }
-    $till = $clock.Elapsed.TotalSeconds + $seconds
-    while ($clock.Elapsed.TotalSeconds -lt $till) { try { $now = @(Texts); if (Free $now) { $now = @(Texts) }; if ($now -like "*$words*") { return $true } } catch { }; Start-Sleep -Milliseconds 400 }
+    $script:tell = 45; $from = $clock.Elapsed.TotalSeconds; $till = $from + $seconds
+    while ($clock.Elapsed.TotalSeconds -lt $till) { try { $now = @(Texts); if (Free $now) { $now = @(Texts) }; if ($now -like "*$words*") { return $true } } catch { }; Waiting $words $from $seconds; Start-Sleep -Milliseconds 400 }
     return $false
 }
 # An error that nobody expected has a window of its own over everything. It is a fault in itself, and all that comes next needs the window behind it.
@@ -73,10 +93,12 @@ function Picture($name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $image = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($image)
     $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $image.Save("$out\$name.png"); $g.Dispose(); $image.Dispose()
 }
-function Press($name) {
+function Press($name, [switch]$isMaybe) {
     # A page that Linux fills has its buttons a moment later. A person waits for them too.
-    $till = $clock.Elapsed.TotalSeconds + $(if ($script:missed) { 3 } else { 25 })
+    $till = $clock.Elapsed.TotalSeconds + $(if ($script:missed -or $isMaybe) { 3 } else { 25 })
     do { $null = Free (Texts); $one = Named $name; if (!$one) { Start-Sleep -Milliseconds 400 } } while (!$one -and $clock.Elapsed.TotalSeconds -lt $till)
+    # It was seen a moment ago and went by itself, because the press before it was enough. What has to be true afterwards is checked by itself.
+    if (!$one -and $isMaybe) { Say "      $name went by itself"; return }
     $script:missed = !$one; if (!$one) { Is "there is a button '$name'" $false ((Texts) -join ' | '); return }
     $how = $null
     if ($one.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$how)) { $how.Invoke() } elseif ($one.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$how)) { $how.Select() }
@@ -92,7 +114,7 @@ function Answer([string[]]$names, $seconds = 20) {
 # The same for a question that comes only when something is open: without it there is nothing to answer.
 function Maybe([string[]]$names, $seconds = 6) {
     $till = $clock.Elapsed.TotalSeconds + $seconds
-    while ($clock.Elapsed.TotalSeconds -lt $till) { $null = Free (Texts); foreach ($name in $names) { if (Visible $name) { Press $name; return } }; Start-Sleep -Milliseconds 400 }
+    while ($clock.Elapsed.TotalSeconds -lt $till) { $null = Free (Texts); foreach ($name in $names) { if (Visible $name) { Press $name -isMaybe; return } }; Start-Sleep -Milliseconds 400 }
 }
 # What a program of Windows says, also about a mistake.
 function Told([scriptblock]$do) { $ErrorActionPreference = 'Continue'; $env:WSL_UTF8 = '1'; (& $do 2>&1 | Out-String).Trim() -replace '\s+', ' ' }
@@ -104,18 +126,87 @@ function Home2 {
     for ($i = 0; $i -lt 3 -and (Free (Texts)); $i++) { }
     foreach ($name in 'Cancel', 'Not now', 'Close the panel', 'Back') { if (Named $name) { Press $name; Start-Sleep 1 } }
 }
+# A job that failed keeps its Linux until somebody answers it, and then every later point would fail too. So the test answers as a person would, and says it.
+function Unblock { for ($i = 0; $i -lt 5; $i++) { $now = @(Texts); if (!($now -like 'Attention*') -or !(Named 'Leave it')) { return }; Say "      an open job is left: $(@($now -like 'Attention*')[0])"; Press 'Leave it'; Start-Sleep 8; Home2 } }
+# What a script says in Linux and the number with which it ends, kept beside the app. The app deletes the folder of the script, but a second name keeps both files.
+$keeper = @'
+rm -rf /tmp/kept /run/kept; mkdir -p /tmp/kept /run/kept; touch /run/kept/on
+while [ -e /run/kept/on ]; do
+  for dir in /tmp/wsl-manager.* /run/wsl-manager.*; do
+    [ -e "$dir/said" ] || continue
+    name=$(dirname "$dir")/kept/$(basename "$dir"); [ -e "$name.said" ] && continue
+    # The script has made the first file itself. The other one has to belong to the same login, or the script could not write into it.
+    : >"$name.code"; chown --reference="$dir/said" "$name.code"; ln "$name.code" "$dir/code" 2>/dev/null || ln -f "$dir/code" "$name.code"; ln "$dir/said" "$name.said"
+  done
+  sleep 0.05
+done
+'@
+function Root($script) { $ErrorActionPreference = 'Continue'; $env:WSL_UTF8 = '1'; $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($script -replace "`r", ''))); (& wsl.exe -d Debian -u root --exec sh -c "echo $text | base64 -d | sh" 2>&1 | Out-String).Trim() }
+function AsLogin($script) { $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($script -replace "`r", ''))); InLinux "echo $text | base64 -d | sh" }
+function Keep-Words { $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($keeper -replace "`r", ''))); Start-Process wsl.exe "-d Debian -u root --exec sh -c `"echo $text | base64 -d | sh`"" -WindowStyle Hidden; for ($i = 0; $i -lt 30 -and (Root 'ls /run/kept/on') -ne '/run/kept/on'; $i++) { Start-Sleep 1 } }
+function Kept-Words { $script:kept = $said = Root 'rm -f /run/kept/on; for f in $(ls -tr /tmp/kept/*.said /run/kept/*.said 2>/dev/null); do echo "=== $f, it ended with: $(cat "${f%.said}.code")"; tail -n 25 "$f" | cut -c1-300; done'; Say "      Linux itself said:"; $said -split "`n" | ForEach-Object { Say "        $_" } }
 # only.txt can name the parts of a job that are wanted, one in a line, and only-PART.txt those of one job. Without them all run.
 $script:only = @(Get-Content "$trial\only-$part.txt", "$trial\only.txt" -ErrorAction SilentlyContinue)
-function Part($name, [scriptblock]$do) { if ($only -and $name -notin $only) { return }; Say "== $name"; $script:missed = $false; try { Home2; $script:missed = $false; & $do } catch { Is $name $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" } }
+# "trial" tries the newest points of this script once on a small Debian, so that a slip shows in minutes and not after hours.
+if ($called -eq 'trial') { $part = 'last'; $script:only = 'The words of Linux are kept', 'A wait without its words is wrong', 'Open work is answered', 'Two backups', 'Backups in another folder', 'Disks that nobody can read' }
+# "held-again" repeats the points of "held" that only-held-again.txt names, or all without that file, after the whole part has ended.
+if ($called -match '-again\d*$') { $part = $called -replace '-again\d*$'; $script:only = @(Get-Content "$trial\only-$called.txt" -ErrorAction SilentlyContinue) }
+# "guard" repeats the folder that Windows protects. "guard-copy" does it with a program that Windows cannot know: the same one with one byte more at its end. Only when Windows trusts the real one is it needed, and the report says so.
+if ($called -like 'guard*') { $part = 'newer'; $script:only = @('A folder that Windows protects') }
+if ($called -eq 'guard-copy') {
+    Get-Process 'WSL Manager' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Copy-Item -LiteralPath $app "$trial\kept.exe" -Force
+    $to = [IO.File]::Open($app, 'Append'); $to.WriteByte(0); $to.Dispose()
+    $was = [IO.File]::ReadAllBytes("$trial\kept.exe"); $now = [IO.File]::ReadAllBytes($app); $sum = [Security.Cryptography.SHA256]::Create()
+    Is 'the copy is the program and one byte' ($now.Length -eq $was.Length + 1 -and [BitConverter]::ToString($sum.ComputeHash($now, 0, $was.Length)) -eq [BitConverter]::ToString($sum.ComputeHash($was)))
+    Say "      the program $((Get-FileHash -LiteralPath "$trial\kept.exe").Hash.ToLower()), the copy $((Get-FileHash -LiteralPath $app).Hash.ToLower())"
+    Begin-App
+}
+# A step begins only when the work of the one before has ended, also after a wrong point. Otherwise it meets a busy Linux, and what is good in it proves nothing. Work that was cut off waits for an answer and does not run. The list says nothing about an automatic backup, so its note tells it.
+function Settled {
+    $from = $clock.Elapsed.TotalSeconds; $script:tell = 45
+    while ((Get-Process 'WSL Manager' -ErrorAction SilentlyContinue) -and (@(try { Texts } catch { }) -match '(^|\s)In progress' -or @(Automatic | Where-Object State -notin 'Done', 'GivenUp', 'Failed'))) { if ($clock.Elapsed.TotalSeconds -gt $from + 3600) { return $false }; Waiting 'the end of the work of the step before' $from 3600; Start-Sleep 1 }
+    $gone = [int]($clock.Elapsed.TotalSeconds - $from); if ($gone -gt 2) { Say "      the work of the step before ended after $gone s more" }; $true
+}
+# How long the app reads a backup, and what the computer does meanwhile. So a slow check is called slow and not broken.
+function Watched($words) {
+    $from = $clock.Elapsed.TotalSeconds; $was = @{}; Get-Process | ForEach-Object { $was[$_.Id] = $_.CPU }; $told = $from
+    while ($clock.Elapsed.TotalSeconds -lt $from + 3600) {
+        $now = @(try { Texts } catch { }); if ($now -like "*$words*") { Say "      ended $([int]($clock.Elapsed.TotalSeconds - $from)) s after the start of the watch"; return $true }
+        if ($now -like 'Failed*') { return $false }
+        if ($clock.Elapsed.TotalSeconds -gt $told + 20) {
+            $gone = $clock.Elapsed.TotalSeconds - $told; $told = $clock.Elapsed.TotalSeconds; $busy = Get-Process | ForEach-Object { [pscustomobject]@{ N = $_.Name; C = ($_.CPU - $was[$_.Id]) / $gone; I = $_.Id; T = $_.CPU } } | Sort-Object C -Descending; $busy | ForEach-Object { $was[$_.I] = $_.T }
+            Say "      $([int]($told - $from)) s, $(@($now -like '*In progress*')[0]); processor $((Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average) %: $((($busy | Select-Object -First 5) | ForEach-Object { "$($_.N) $([math]::Round($_.C, 2))" }) -join ', ')"
+        }
+        Start-Sleep 1
+    }
+    $false
+}
+function Part($name, [scriptblock]$do) { if ($only -and $name -notin $only) { return }; Say "== $name"; $script:missed = $false; try { if (!(Settled)) { Is 'the work of the step before has ended' $false ((Texts) -join ' | '); return }; Home2; if ($part -eq 'newer') { Unblock }; $script:missed = $false; & $do } catch { Is $name $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" } }
+# A row of the settings with a list to choose from.
+function Choose($row, $item) {
+    $all = @((Window).FindAll($T::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox)))); $box = $all | Where-Object { $_.Current.Name -like "$row*" } | Select-Object -First 1; if (!$box) { Is "there is a list '$row'" $false (($all | ForEach-Object { $_.Current.Name }) -join ', '); return }
+    $box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
+    $all = @($box.FindAll($T::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)))); $one = $all | Where-Object { $_.Current.Name -like "$item*" } | Select-Object -First 1; if (!$one) { Is "'$row' offers '$item'" $false (($all | ForEach-Object { $_.Current.Name }) -join ', '); return }
+    $one.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 1; $box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse(); Say "chose $item for $row"
+}
 function Menu($linux, $item) { Press "More for $linux"; Start-Sleep 1; Press $item; Start-Sleep 2 }
 function Once { @((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object Name -Like 'WSL Manager*') }
 function Boot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToFileTime() }
 function Log { Get-Content "$place\Data\log.txt" -ErrorAction SilentlyContinue }
 function Fill($name, $text) { $box = Named $name; if ($box) { $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep 1 } else { Is "there is a field '$name'" $false ((Texts) -join ' | ') } }
 function Kill-App { Get-Process 'WSL Manager' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Say 'the program was killed' }
-function Begin-App { Start-Process $app; $null = Until 'Settings' 60; Start-Sleep 5 }
+# The window opens before Windows has said what is there. Whoever looks while the list still says "Checking" finds neither a Linux nor a question, and "nothing is open" would be good without a reason.
+function Begin-App {
+    Start-Process $app; $null = Until 'Settings' 60; Start-Sleep 5; $from = $clock.Elapsed.TotalSeconds
+    while (@(Texts) -contains 'Checking' -and $clock.Elapsed.TotalSeconds -lt $from + 120) { Start-Sleep 1 }
+    $gone = [int]($clock.Elapsed.TotalSeconds - $from); if ($gone -gt 1) { Say "      the list was read $gone s after that$(if (@(Texts) -contains 'Checking') { ', and it still says Checking' })" }; Start-Sleep 1
+}
+# When the test connects its stick, Windows asks what to do with it, and that question keeps the keyboard. Nothing here is about it.
+if (!(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers')) { $null = New-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers' }; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers' DisableAutoplay 1 -Type DWord
 # allow.ps1 has the rights that a person doesn't have here. It does what the name of a file says, as long as the file is there.
-function Switch-On($file) { New-Item -ItemType File "$out\$file" -Force | Out-Null; for ($i = 0; $i -lt 90 -and !(Test-Path "$out\$file.on"); $i++) { Start-Sleep 1 } }
+function Switch-On($file, $seconds = 90) { New-Item -ItemType File "$out\$file" -Force | Out-Null; for ($i = 0; $i -lt $seconds -and !(Test-Path "$out\$file.on"); $i++) { Start-Sleep 1 } }
+# Windows says that it protects a folder before it does. This program is one that Windows doesn't let in, so its own try shows it.
+function Refused($folder) { try { [IO.File]::WriteAllText("$folder\probe.txt", 'x'); [IO.File]::Delete("$folder\probe.txt"); $false } catch { $true } }
 function Switch-Off($file) { Remove-Item "$out\$file" -ErrorAction SilentlyContinue; for ($i = 0; $i -lt 90 -and (Test-Path "$out\$file.on"); $i++) { Start-Sleep 1 } }
 # The page of an earlier job can have a button with the same name as an item of a menu, and it lies on top. "Close" alone would also be the button of the window.
 function Close-Panel {
@@ -127,17 +218,84 @@ function Close-Panel {
 function Plan { Get-ChildItem "$place\Data\Linux\Plans" -Filter *.json | Select-Object -First 1 }
 # The host sets the clock of the VM. So the plan, its last backup and its last trouble get older, and the clock stays. One that was made today would keep the next one away until tomorrow.
 function Due { $f = (Plan).FullName; [IO.File]::WriteAllText($f, ((Get-Content $f -Raw) -replace '("(Since|Last|WaitsSince)": *)"[^"]*"', '$1"2026-12-01T00:00:00"')) }
+# The automatic backups as their notes tell them, the oldest first.
+function Automatic { @(Get-ChildItem "$place\Data\Linux\Jobs" -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object { try { Get-Content $_.FullName -Raw | ConvertFrom-Json } catch { } } | Where-Object { $_.Kind -eq 'backup' -and $_.Plan.due } | Sort-Object { ([datetime]$_.Begun).ToUniversalTime() }) }
+function Told-By($note) { if (!$note) { return 'no note' }; "$($note.Id) $($note.State) $($note.ProblemCode), begun $(([datetime]$note.Begun).ToUniversalTime().ToString('HH:mm:ss')) UTC, $((@($note.Steps.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" })) -join ' ')" }
+# Until an automatic backup is there that was not there before.
+function New-Automatic($known, $seconds = 60) { $till = $clock.Elapsed.TotalSeconds + $seconds; do { $one = Automatic | Where-Object Id -notin $known | Select-Object -Last 1; if ($one) { return $one }; Start-Sleep -Milliseconds 500 } while ($clock.Elapsed.TotalSeconds -lt $till) }
+# A task of Windows that makes a backup takes as long as the backup.
+function Task-Ends($name, $seconds = 1800) { $script:tell = 45; $from = $clock.Elapsed.TotalSeconds; Start-Sleep 3; while ($clock.Elapsed.TotalSeconds -lt $from + $seconds -and (Get-ScheduledTask $name).State -eq 'Running') { Waiting "the end of the task '$name' of Windows" $from $seconds; Start-Sleep 1 } }
 function Run-Task {
     # Its name lies beside the plan. Two copies of the app have one each.
     $null = & wsl.exe --terminate Debian; Start-Sleep 9; $task = Get-ScheduledTask "$(Get-Content "$place\Data\Linux\Plans\task.txt")".Trim()
-    Start-ScheduledTask $task.TaskName; Start-Sleep 3; for ($i = 0; $i -lt 240 -and (Get-ScheduledTask $task.TaskName).State -eq 'Running'; $i++) { Start-Sleep 1 }
+    Start-ScheduledTask $task.TaskName; Task-Ends $task.TaskName
     Say "      it ended with $((Get-ScheduledTaskInfo $task.TaskName).LastTaskResult). Plan: $((Get-Content (Plan).FullName -Raw) -replace '\s+', ' ')"
 }
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 function Toasts { @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('JSY.WSLManager') | ForEach-Object { $_.Content.GetXml() }) }
 function Goes-To($folder) { Close-Panel; Press 'Linux'; Menu 'Debian' 'Backups and details'; Press 'Automatic backup*'; $null = Until 'How often' 15; Fill '*Where to*' $folder; Start-Sleep 3; $null = Answer 'Turn it on', 'Save'; Start-Sleep 5; Is "the plan goes to $folder" ((Get-Content (Plan).FullName -Raw) -like "*$($folder.Replace('\', '\\'))*") (Get-Content (Plan).FullName -Raw); Close-Panel }
+# allow.ps1 asks Windows which files these programs wrote since the beginning. After many hours that log is long, and reading it takes minutes.
+function Written([string[]]$programs) {
+    Set-Content "$out\programs.txt" $programs -Encoding UTF8; Remove-Item "$out\written.txt" -ErrorAction SilentlyContinue; Switch-On 'written' 900; Switch-Off 'written'
+    @(Get-Content "$out\written.txt" -Encoding UTF8 -ErrorAction SilentlyContinue)
+}
+function Only-Data($folder, [string[]]$files) {
+    Say "      it wrote $($files.Count) files, $(@($files -like "$folder\Data*").Count) of them in Data"; $else = @($files | Where-Object { $_ -notlike "$folder\Data*" }); $else | Select-Object -First 60 | ForEach-Object { Say "      outside: $_" }
+    Is 'Windows has written down what the app wrote' ($files.Count -gt 0)
+    # Windows itself keeps a list of used files and folders in the program that opens its dialogs.
+    # "Keep Linux running" changes the settings of WSL, which WSL reads only in the folder of the person. Windows exchanges two files at once only on the same drive, so the new one lies beside the old one for a moment. Only this one name counts, and none of them may stay.
+    $home0 = $env:USERPROFILE; $beside = @($else | Where-Object { $_ -match ('^' + [regex]::Escape("$home0\.wslconfig") + '(\.[0-9a-f]{32}\.tmp)?$') })
+    $rest = @($else | Where-Object { $_ -notin $beside -and !($beside -and $_ -eq $home0) -and $_ -notlike '*\AppData\*\Microsoft\Windows\*' })
+    Is 'the app writes only into Data' ($rest.Count -eq 0) (@($rest | Select-Object -First 5) -join ', ')
+    $left = @(Get-ChildItem $home0 -Force -Filter '.wslconfig.*' -ErrorAction SilentlyContinue); Is 'nothing is left beside the settings of WSL' ($left.Count -eq 0) ($left.Name -join ', ')
+}
+# The state right after the first Linux. The first call keeps it, and each later one brings it back: only Debian, small, without a backup or a plan. So no block of parts leans on the one before.
+function To-Start {
+    $kept = "$trial\Start"; $config = "$env:USERPROFILE\.wslconfig"; $linux = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+    Kill-App; $null = & wsl.exe --shutdown; Start-Sleep 9; $disk = "$((Entry).BasePath -replace '^\\\\\?\\', '')\ext4.vhdx"
+    if (!(Test-Path "$kept\whole")) {
+        Remove-Item $kept -Recurse -Force -ErrorAction SilentlyContinue; $null = New-Item -ItemType Directory $kept; Copy-Item $disk "$kept\ext4.vhdx"; Copy-Item "$place\Data" "$kept\Data" -Recurse; Set-Content "$kept\where.txt" $disk
+        if (Test-Path $config) { Copy-Item $config "$kept\wslconfig" }; New-Item -ItemType File "$kept\whole" | Out-Null; Say "      kept: $disk, $([math]::Round((Get-Item $disk).Length / 1MB)) MB"
+    } else {
+        $first = Get-Content "$kept\where.txt"
+        if ($disk -ne $first) {
+            # A part before moved it. Windows itself brings it back, so that the state is the same again.
+            Remove-Item $first -Force -ErrorAction SilentlyContinue; $told = Told { & wsl.exe --manage Debian --move (Split-Path $first) }; $disk = "$((Entry).BasePath -replace '^\\\\\?\\', '')\ext4.vhdx"
+            Say "      Debian was moved back to $disk`: $told"; if ($disk -ne $first) { throw "Debian lies in $disk and not where it was at the beginning." }
+        }
+        Copy-Item "$place\Data" "$out\data-before-$called" -Recurse -Force -Exclude '*.wsl', '*.lock' -ErrorAction SilentlyContinue
+        foreach ($one in @(Get-ChildItem $linux | Get-ItemProperty | Where-Object { $_.DistributionName -and $_.DistributionName -ne 'Debian' })) { $null = & wsl.exe --unregister $one.DistributionName }
+        $null = & wsl.exe --shutdown; Start-Sleep 9
+        Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -Like 'WSL Manager*' | Unregister-ScheduledTask -Confirm:$false
+        for ($i = 1; ; $i++) { try { Copy-Item "$kept\ext4.vhdx" $disk -Force; break } catch { if ($i -ge 20) { throw }; Start-Sleep 3 } }
+        Remove-Item "$place\Data" -Recurse -Force; Copy-Item "$kept\Data" "$place\Data" -Recurse
+        Remove-Item 'C:\Copies', 'C:\Safe' -Recurse -Force -ErrorAction SilentlyContinue
+        Get-ChildItem 'C:\Linux' | Where-Object FullName -ne (Split-Path $disk) | Remove-Item -Recurse -Force; Get-ChildItem 'E:\' | Remove-Item -Recurse -Force
+        Remove-Item $config -Force -ErrorAction SilentlyContinue; if (Test-Path "$kept\wslconfig") { Copy-Item "$kept\wslconfig" $config }; $null = & wsl.exe --set-default Debian
+        Is 'only Debian is there, as after its installation' (@(Get-ChildItem $linux | Get-ItemProperty | Where-Object DistributionName).Count -eq 1 -and (InLinux 'ls -A ~ | grep -c -e note -e shop -e large') -eq '0') "$((& wsl.exe --list --verbose | Out-String) -replace '\s+', ' ') $(InLinux 'ls -A ~')"
+    }
+    Begin-App; Is 'the list has it' (Until 'Your Linux works' 40) ((Texts) -join ' | '); Press 'Open'; Start-Sleep 8
+}
 try {
-    if ($part -eq 'before') {
+    if ($called -eq 'trial') {
+        To-Start
+        Part 'The words of Linux are kept' {
+            Keep-Words; $wrote = AsLogin 'd=/tmp/wsl-manager.trial; mkdir $d; : >$d/said && sleep 1; echo "a word of Linux" >>$d/said; echo 7 >$d/code && echo written; rm -r $d'; Kept-Words; Is 'its words and its number are there' ($kept -match '(?s)ended with: 7.*a word of Linux') $kept
+            Is 'and the script of the login could write them' ($wrote -eq 'written') $wrote
+        }
+        # Every long wait writes notices, and none of them may turn a "no" into a yes.
+        Part 'A wait without its words is wrong' {
+            $first = Until 'words that nobody wrote' 50; $second = Ends 'words that nobody wrote' 50; Is 'both waits say no' ($first -is [bool] -and !$first -and $second -is [bool] -and !$second) "$first / $second"
+        }
+        Part 'Open work is answered' {
+            Menu 'Debian' 'Make a copy*'; Press 'Make the copy'; Maybe 'Close them and copy' 6; Start-Sleep 3; Kill-App; Begin-App; $asks = Until 'Attention' 60; Is 'the open copy asks' ($asks -and [bool](Named 'Leave it')) ((Texts) -join ' | '); Unblock; Is 'after the answer nothing is open' (!(@(Texts) -like 'Attention*')) ((Texts) -join ' | ')
+        }
+        Part 'Two backups' {
+            foreach ($i in 1, 2) { Home2; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; for ($n = 0; $n -lt 300 -and @(Get-ChildItem 'C:\Linux', 'E:\Linux' -Filter 'Debian-*.tar.gz' -ErrorAction SilentlyContinue).Count -lt $i; $n++) { Start-Sleep 1 }; Is "backup $i is there" ((Ends 'is backed up' 120) -and @(Get-ChildItem 'C:\Linux', 'E:\Linux' -Filter 'Debian-*.tar.gz' -ErrorAction SilentlyContinue).Count -eq $i) ((Texts) -join ' | '); Start-Sleep 3 }
+        }
+    }
+    if ($part -like 'start-*') { To-Start }
+    elseif ($part -eq 'before') {
         $begun = $clock.Elapsed.TotalSeconds; Start-Process $app
         Is 'the form for the first Linux is there' (Until 'Install Ubuntu' 40) ((Texts) -join ' | '); Say "after $([math]::Round($clock.Elapsed.TotalSeconds - $begun, 1)) s"
         Picture '1-form'
@@ -222,6 +380,8 @@ try {
                 }
                 $isReady = Until 'is ready' 600; if ($one[0] -like 'CentOS*' -and !$isReady) { Is 'it asks for the password of the login' (Until 'Choose the password' 5) ((Texts) -join ' | ') }
                 Is "$($one[0]) is installed" ($isReady -or (Until 'Choose the password' 2)) ((Texts) -join ' | '); Picture "83-done-$($one[0])"; Say ((Texts) -join ' | ')
+                # A failure above stays one. Whether the person gets on from there is a question of its own, and the parts after this need the page closed.
+                if (!$isReady -and (Named 'Try again')) { Press 'Try again'; Is 'after Try again it is installed' (Until 'is ready' 600) ((Texts) -join ' | '); Picture "83-again-$($one[0])" }
                 if (Named 'Open the window of*') { Press 'Open the window of*'; Start-Sleep 7; foreach ($i in 1, 2) { [Windows.Forms.SendKeys]::SendWait('Trial-1234{ENTER}'); Start-Sleep 4 }; Is 'with the password it is ready' (Until 'is ready' 30) ((Texts) -join ' | '); Picture '84-password' }
                 if (Named 'Show the list') { Press 'Show the list'; Start-Sleep 2 }; Picture "85-list-$($one[0])"
                 $made = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty | Where-Object DistributionName -Like $one[1] | Select-Object -First 1
@@ -236,7 +396,7 @@ try {
         function Again { $at = $clock.Elapsed.TotalSeconds; Start-Process $app; $null = Until 'Settings' 60; Say "started again, $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s"; Start-Sleep 3 }
         $null = InLinux 'head -c 2500000000 /dev/urandom >~/large; echo good >~/note; sync'; $before = (Backups).Count
         Part 'A backup is stopped halfway' {
-            Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Start-Sleep 12; Picture '50-stop'; $null = Answer 'Stop backing up', 'Stop'; Maybe 'Stop', 'Stop backing up' 3
+            Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Start-Sleep 12; Picture '50-stop'; $null = Answer 'Stop backing up', 'Stop'; Maybe 'Stop', 'Stop backing up' 3
             Is 'it says what is true now' (Until 'Nothing was removed' 40) ((Texts) -join ' | '); Start-Sleep 2; Picture '51-stopped'
             Is 'no half backup is left' (!(Backups '*.unfinished') -and (Backups).Count -eq $before) ((Get-ChildItem 'C:\Linux', 'E:\Linux' -Name) -join ', '); $begun = Get-Date; $said = InLinux 'cat ~/note'; $first = $said
             while ($said -ne 'good' -and ((Get-Date) - $begun).TotalSeconds -lt 60) { Start-Sleep 1; $said = InLinux 'cat ~/note' }
@@ -254,12 +414,12 @@ try {
         function Healthy($picture) { Press 'Health'; Start-Sleep 1; Press 'Check now'; Is 'everything works' (Until 'WSL works, from its disks to the internet' 200) ((Texts) -join ' | '); Picture $picture; Say ((Texts) -join ' | '); Press 'Linux' }
         Part 'Health after the stopped copy' { Healthy '52-health' }
         Part 'The program ends in the middle of a backup' {
-            Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Start-Sleep 12; Kill-App; Again; Picture '52-cut'; Say ((Texts) -join ' | ')
-            Is 'the open backup is offered' (Until 'Debian has no new backup' 20) ((Texts) -join ' | '); $null = Answer 'Continue' 20; Is 'it goes on and ends well' (Until 'Debian is backed up' 600) ((Texts) -join ' | '); Is 'one more backup is there' ((Backups).Count -eq $before + 1) ((Backups).Name -join ', '); Picture '53-went-on'
+            Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Start-Sleep 12; Kill-App; Again; Picture '52-cut'; Say ((Texts) -join ' | ')
+            Is 'the open backup is offered' (Until 'Debian has no new backup' 20) ((Texts) -join ' | '); $null = Answer 'Continue' 20; Is 'it goes on and ends well' (Ends 'Debian is backed up' 3600) ((Texts) -join ' | '); Is 'one more backup is there' ((Backups).Count -eq $before + 1) ((Backups).Name -join ', '); Picture '53-went-on'
         }
         Part 'The program ends in the middle of moving, and the person leaves it' {
-            $was = (Entry).BasePath; Menu 'Debian' 'Move to another drive*'; $null = Until 'Where to' 10; $target = if ($was -like '*E:*') { 'C:' } else { 'E:' }; Press "Move to $target"; Maybe 'Close them and move' 6
-            Start-Sleep 6; Kill-App; Again; Picture '54-cut-move'; Say ((Texts) -join ' | '); $null = Answer 'Leave it' 20; Start-Sleep 8; Picture '55-left'
+            $was = (Entry).BasePath; Press 'Linux'; Menu 'Debian' 'Move to another drive*'; $null = Until 'Where to' 10; $target = if ($was -like '*E:*') { 'C:' } else { 'E:' }; Press "Move to $target"; Maybe 'Close them and move' 6
+            Start-Sleep 6; Kill-App; $open = @(Get-ChildItem "$place\Data\Linux\Jobs" -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object { $_.State -notin 'Done', 'GivenUp' }); Is 'it is the move that was cut off' ($open.Count -eq 1 -and $open[0].Kind -eq 'move') (($open | ForEach-Object { "$($_.Kind) $($_.State)" }) -join ', '); Again; Picture '54-cut-move'; Say ((Texts) -join ' | '); $null = Answer 'Leave it' 20; Start-Sleep 8; Picture '55-left'
             Is 'Debian is at its old place and works' ((Entry).BasePath -eq $was -and (InLinux 'cat ~/note') -eq 'good') (Entry).BasePath
             Is 'no half copy is left' (@(Get-ChildItem 'C:\Linux', 'E:\Linux' -Recurse -Filter '*.vhdx' -ErrorAction SilentlyContinue | Where-Object FullName -Like '*Debian*').Count -le 1) ((Get-ChildItem 'C:\Linux', 'E:\Linux' -Recurse -Name -ErrorAction SilentlyContinue) -join ', ')
         }
@@ -278,7 +438,7 @@ try {
             $task = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -Like 'WSL Manager*' | Select-Object -First 1; Is 'Windows starts it once an hour' ($null -ne $task)
             $plan = Get-ChildItem "$trial\App\Data\Linux\Plans" -Filter *.json | Select-Object -First 1; Say ('      ' + (Get-Content $plan.FullName -Raw))
             if ($task) { Kill-App; $null = & wsl.exe --terminate Debian; $have = (Backups).Count; Due
-                Start-ScheduledTask $task.TaskName; Start-Sleep 3; for ($i = 0; $i -lt 200 -and (Get-ScheduledTask $task.TaskName).State -eq 'Running'; $i++) { Start-Sleep 1 }
+                Start-ScheduledTask $task.TaskName; Task-Ends $task.TaskName
                 Is 'it ended without an error' ((Get-ScheduledTaskInfo $task.TaskName).LastTaskResult -eq 0) (Get-ScheduledTaskInfo $task.TaskName).LastTaskResult; Is 'it made a backup' ((Backups).Count -eq $have + 1) "$have before, now $((Backups).Count). The plan: $(Get-Content $plan.FullName -Raw)"; Again; Menu 'Debian' 'Backups and details'; Start-Sleep 2; Picture '60-plan-made'; Say ((Texts) -join ' | ') }
         }
         Part 'Leftover folders' {
@@ -344,6 +504,50 @@ try {
         Part 'Health at the end' { Healthy '78-health' }
         Part 'Starting' { foreach ($i in 1, 2, 3) { Kill-App; Again }; Say "      memory $([math]::Round((Get-Process 'WSL Manager').WorkingSet64 / 1MB)) MB, the folder $([math]::Round((Get-ChildItem "$trial\App" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB" }
         Say "      wrong lines in the log: $(@((Log) -match 'Error|Exception|Unexpected').Count)"; (Log) -match 'Error|Exception|Unexpected' | Select-Object -First 20 | ForEach-Object { Say "      $_" }
+    }
+    elseif ($part -eq 'check') {
+        # Reading a large backup can take longer than writing it. A person has to be able to end that at once, and nothing may be left half or changed. The times are for whoever makes it faster.
+        function Found($like) { @(Get-ChildItem 'C:\', 'E:\' -Depth 2 -File -Filter $like -ErrorAction SilentlyContinue | Sort-Object LastWriteTime) }
+        # The file is whole when it has not grown for five seconds while the job goes on. From then on it is read.
+        function Is-Written { $size = -1; $same = 0; for ($i = 0; $i -lt 900; $i++) { $one = Found 'Debian-*.unfinished' | Select-Object -Last 1; $now = if ($one) { $to = [IO.File]::Open($one.FullName, 'Open', 'Read', 'ReadWrite,Delete'); $to.Length; $to.Dispose() } else { -1 }; $same = if ($now -gt 1GB -and $now -eq $size) { $same + 1 } else { 0 }; $size = $now; if ($same -ge 5) { return $true }; Start-Sleep 1 }; $false }
+        if (!(Get-Process 'WSL Manager' -ErrorAction SilentlyContinue)) { Begin-App }
+        $null = InLinux 'head -c 2500000000 /dev/urandom >~/large; echo good >~/note; sync'; $had = (Found 'Debian-*.tar.gz').Count
+        Part 'A backup is stopped while it is checked' {
+            Close-Panel; Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; $isWritten = Is-Written; Is 'the file is written and is read now' $isWritten; Picture '150-read'; Say ((Texts) -join ' | ')
+            $at = $clock.Elapsed.TotalSeconds; $null = Answer 'Stop backing up', 'Stop'; Maybe 'Stop', 'Stop backing up' 2; Is 'it stops' (Until 'Nothing was removed' 60) ((Texts) -join ' | '); Say "      stopped $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s after the press"; Picture '151-stopped'
+            # The file was written to its end, so it is kept and "Start again" has only to read it. It has no name of a backup. Whoever doesn't want it any more is asked at the next start and gets the room back.
+            $kept = @(Found 'Debian-*.unfinished'); Is 'the written file is kept and is no backup yet' ($kept.Count -eq 1 -and $kept[0].Length -gt 1GB -and (Found 'Debian-*.tar.gz').Count -eq $had) ((Found 'Debian-*').FullName -join ', '); Is 'Debian works' ((InLinux 'cat ~/note') -eq 'good')
+            Is 'the page offers to start again' ([bool](Named 'Start again')) ((Texts) -join ' | '); Close-Panel; Start-Sleep 5; Picture '151-closed'; Say ((Texts) -join ' | ')
+            Kill-App; Begin-App; Is 'after a new start it is offered' (Until 'Debian has no new backup' 30) ((Texts) -join ' | '); Picture '151-offered'; Say ((Texts) -join ' | '); $null = Answer 'Leave it' 20; Start-Sleep 8; Picture '151-left'
+            Is 'then nothing of it is left' (!(Found 'Debian-*.unfinished') -and (Found 'Debian-*.tar.gz').Count -eq $had) ((Found 'Debian-*').FullName -join ', ')
+        }
+        Part 'A check that was stopped goes on without writing again' {
+            Close-Panel; Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Is 'the file is written and is read now' (Is-Written); $null = Answer 'Stop backing up', 'Stop'; Maybe 'Stop', 'Stop backing up' 2; Is 'it stops' (Until 'Nothing was removed' 60) ((Texts) -join ' | ')
+            $one = Found 'Debian-*.unfinished' | Select-Object -Last 1; $was = "$($one.Length) $($one.LastWriteTimeUtc.Ticks)"; $null = Answer 'Start again' 10; Is 'it is backed up' (Watched 'is backed up') ((Texts) -join ' | ')
+            $now = Found 'Debian-*.tar.gz' | Select-Object -Last 1; Is 'it is the same file, with its name' ("$($now.Length) $($now.LastWriteTimeUtc.Ticks)" -eq $was -and !(Found 'Debian-*.unfinished') -and (Found 'Debian-*.tar.gz').Count -eq $had + 1) ((Found 'Debian-*').FullName -join ', ')
+        }
+        Part 'A large backup is made and checked' {
+            $at = $clock.Elapsed.TotalSeconds; Close-Panel; Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; $null = Is-Written; $written = $clock.Elapsed.TotalSeconds - 5
+            Is 'it is backed up' (Watched 'is backed up') ((Texts) -join ' | '); $one = Found 'Debian-*.tar.gz' | Select-Object -Last 1
+            Say "      $($one.FullName), $([math]::Round($one.Length / 1MB)) MB: written in $([int]($written - $at)) s, checked in $([int]($clock.Elapsed.TotalSeconds - $written)) s, processor $((Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average) %"
+        }
+        Part 'The check of a backup is stopped' {
+            $one = Found 'Debian-*.tar.gz' | Select-Object -Last 1; $was = "$($one.Length) $($one.LastWriteTimeUtc.Ticks)"
+            Press 'Backups'; Start-Sleep 2; Press 'More for Debian*'; Start-Sleep 1; Press 'Check it now'; Start-Sleep 8; Picture '152-check'; $at = $clock.Elapsed.TotalSeconds; $null = Answer 'Stop checking', 'Stop'; Maybe 'Stop', 'Stop checking' 2
+            Is 'it says that the backup is unchanged' (Until 'The backup is unchanged' 60) ((Texts) -join ' | '); Say "      stopped $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s after the press"; Picture '153-stopped'
+            $one = Get-Item -LiteralPath $one.FullName; Is 'and so it is' ("$($one.Length) $($one.LastWriteTimeUtc.Ticks)" -eq $was)
+        }
+        # The same reading with the window open and with the window out of sight. When the second is much faster, the drawing costs the time and not the reading.
+        foreach ($way in 'open', 'away') {
+            Part "The whole check with the window $way" {
+                Press 'Backups'; Start-Sleep 2; Press 'More for Debian*'; Start-Sleep 1; Press 'Check it now'; Start-Sleep 2
+                $frame = $null; if ($way -eq 'away' -and (Window).TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$frame)) { $frame.SetWindowVisualState('Minimized') }
+                $from = $clock.Elapsed.TotalSeconds; $was = (Get-Process 'WSL Manager').CPU; while ($clock.Elapsed.TotalSeconds -lt $from + 3600) { $note = Get-ChildItem "$place\Data\Linux\Jobs" -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object Kind -eq 'check-backup' | Sort-Object Id | Select-Object -Last 1; if ($note.State -in 'Done', 'Failed') { break }; Start-Sleep 2 }
+                Is 'the backup is whole' ($note.State -eq 'Done') "$($note.State) $($note.ProblemCode)"; Say "      $([int](([datetime]$note.Changed) - ([datetime]$note.Begun)).TotalSeconds) s, WSL Manager used the processor for $([int]((Get-Process 'WSL Manager').CPU - $was)) s"
+                if ($frame) { $frame.SetWindowVisualState('Normal'); Start-Sleep 2 }
+            }
+        }
+        $null = InLinux 'rm -f ~/large; sync'
     }
     elseif ($part -eq 'others') {
         function Disks { @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty | Select-Object DistributionName, BasePath) }
@@ -420,8 +624,34 @@ try {
         function Tools($line) { Press 'Linux'; Menu 'Debian' 'Developer tools*'; $null = Until 'GCC' 60; Press $line; Start-Sleep 2 }
         function Bash($command) { $ErrorActionPreference = 'Continue'; $env:WSL_UTF8 = '1'; (& wsl.exe -d Debian --exec bash -lic $command 2>&1 | Out-String).Trim() }
         $null = InLinux 'mkdir -p ~/shop ~/.config; printf ''{\042name\042:\042shop\042,\042dependencies\042:{}}'' >~/shop/package.json; echo mine >~/notes.txt'
-        Part 'Health on a real WSL' {
-            Press 'Health'; Start-Sleep 1; Press 'Check now'; Is 'everything works' (Until 'WSL works, from its disks to the internet' 200) ((Texts) -join ' | '); Picture '90-health'; Say ((Texts) -join ' | '); Press 'Linux'
+        # What nobody has seen on this build comes first. The two before the tools need a small Debian: they close every Linux or back Debian up.
+        Part 'WSL is repaired' {
+            $note = InLinux 'cat ~/notes.txt'; Switch-On 'allow'; Press 'Linux'; Press 'Actions for all*'; Start-Sleep 1; Press 'WSL version and repair*'; $null = Until 'The part of Windows' 40; Start-Sleep 2; Picture '99-wsl'; Press 'Repair it*'; Start-Sleep 2; Picture '99-repair'; Say ((Texts) -join ' | ')
+            $up = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $null = Answer 'Close all and repair', 'Repair WSL'; Is 'WSL is installed again' (Until 'WSL is installed again and Linux starts' 400) ((Texts) -join ' | '); Picture '99-repair-done'; Say ((Texts) -join ' | '); Start-Sleep 20; Is 'Windows did not restart' ((Get-CimInstance Win32_OperatingSystem).LastBootUpTime -eq $up); Switch-Off 'allow'; Is 'Debian has its files' ($note -and (InLinux 'cat ~/notes.txt') -eq $note)
+        }
+        Part 'A folder that Windows protects' {
+            $null = New-Item -ItemType Directory -Force 'C:\Linux', 'E:\Linux'; Switch-On 'guard'; Is 'the protection of folders is on' (Test-Path "$out\guard.on")
+            $from = $clock.Elapsed.TotalSeconds; $script:tell = 45; while ($clock.Elapsed.TotalSeconds -lt $from + 300 -and !((Refused 'C:\Linux') -and (Refused 'E:\Linux'))) { Waiting 'Windows refuses another program in both folders' $from 300; Start-Sleep 1 }
+            Is 'and Windows refuses another program in both folders' ((Refused 'C:\Linux') -and (Refused 'E:\Linux')); Say "      after $([int]($clock.Elapsed.TotalSeconds - $from)) s"; $asked = Get-Date
+            Kill-App; Begin-App; Is 'the app starts beside the protection' ([bool](Named 'Settings')) ((Texts) -join ' | ')
+            Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6
+            $held = Until "Windows doesn't let this app into" 90; Is 'it says that Windows does not let it in' $held ((Texts) -join ' | '); Picture '99-guard'; Say ((Texts) -join ' | '); Press 'Open Windows Security*'; Start-Sleep 6; Picture '99-guard-open'; Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force
+            Say "      Windows refused: $(@(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1123; StartTime = $asked } -ErrorAction SilentlyContinue | ForEach-Object { [regex]::Matches($_.Message, '[A-Z]:\\[^\r\n]*').Value -join ' > ' } | Select-Object -Unique -First 6) -join '; ')"
+            Switch-Off 'guard'; for ($n = 0; $n -lt 60 -and ((Refused 'C:\Linux') -or (Refused 'E:\Linux')); $n++) { Start-Sleep 1 }; Press 'Try again'; $goes = Ends 'is backed up' 1800; Is 'then it goes on' ($held -and $goes) ((Texts) -join ' | '); Get-ChildItem 'C:\Linux', 'E:\Linux' -Filter 'Debian-*' | ForEach-Object { Say "      $($_.FullName), $([math]::Round($_.Length / 1MB)) MB, ended $($_.LastWriteTime.ToString('HH:mm:ss')). Now it is $((Get-Date).ToString('HH:mm:ss'))" }; (Log) | Select-Object -Last 12 | ForEach-Object { Say "      $_" }
+        }
+        # Which programs Defender trusts changes from day to day, and then the point before has nothing to refuse. This one does not depend on it: the account may not write into the folder, which the app meets with the same error and answers with the same words.
+        Part 'A folder that refuses, and the way on' {
+            $null = New-Item -ItemType Directory -Force 'C:\Linux', 'E:\Linux'; $me = "$env:USERDOMAIN\$env:USERNAME"; $before = @(Get-ChildItem 'C:\Linux', 'E:\Linux' -Filter 'Debian-*.tar.gz').Count
+            foreach ($to in 'C:\Linux', 'E:\Linux') { Say "      $(& icacls.exe $to /deny "${me}:(OI)(CI)(WD,AD)" | Select-Object -First 1)" }
+            try {
+                Is 'nobody of this account writes there' ((Refused 'C:\Linux') -and (Refused 'E:\Linux'))
+                Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6
+                Is 'it says that Windows does not let it in' (Until "Windows doesn't let this app into" 90) ((Texts) -join ' | '); Picture '99-refuses'; Say ((Texts) -join ' | ')
+                Is 'it offers the way to the protection of Windows' ([bool](Named 'Open Windows Security*')) ((Texts) -join ' | '); Is 'and to try again' ([bool](Named 'Try again')) ((Texts) -join ' | ')
+                Is 'Debian works meanwhile' ((InLinux 'echo here') -eq 'here'); Is 'nothing was written' (@(Get-ChildItem 'C:\Linux', 'E:\Linux' -Filter 'Debian-*.tar.gz').Count -eq $before)
+            } finally { foreach ($to in 'C:\Linux', 'E:\Linux') { $null = & icacls.exe $to /remove:d $me } }
+            Is 'the right is back' (!(Refused 'C:\Linux') -and !(Refused 'E:\Linux')); Press 'Try again'; Is 'then it goes on to its end' (Ends 'is backed up' 1800) ((Texts) -join ' | '); Is 'and the backup can be read' (((Texts) -join ' | ') -like '*the backup can be read*') ((Texts) -join ' | '); Picture '99-goes-on'
+            Is 'and one new backup is there' (@(Get-ChildItem 'C:\Linux', 'E:\Linux' -Filter 'Debian-*.tar.gz').Count -eq $before + 1)
         }
         Part 'Backups on their page' {
             Press 'Backups'; Start-Sleep 2; Picture '91-backups'; Say ((Texts) -join ' | ')
@@ -431,7 +661,33 @@ try {
         }
         Part 'More tools' {
             Tools 'More tools*'; $null = Until 'GitHub CLI' 60; Picture '92-more'; Press 'GitHub CLI*'; Press 'TypeScript*'; Press 'Codex*'; Start-Sleep 1; Say ((Texts) -join ' | '); Press 'Add * tools*'
-            Is 'the tools are there' (Until 'The tools are there and work' 900) ((Texts) -join ' | '); Picture '92-more-done'; Say ('      ' + (Bash 'gh --version | head -1; tsc --version; node --version; pnpm --version; codex --version'))
+            Is 'the tools are there' (Ends 'The tools are there and work' 900) ((Texts) -join ' | '); Picture '92-more-done'; Say ('      ' + (Bash 'gh --version | head -1; tsc --version; node --version; pnpm --version; codex --version'))
+        }
+        Part 'Browser tests' {
+            Say "      before: $(Bash 'node --version; pnpm --version')"
+            Tools 'Browser tests*'; Start-Sleep 5; Picture '98-browsers'; Say ((Texts) -join ' | '); Keep-Words; Press 'Add the browsers'; Is 'the browsers start' (Ends 'The browsers are there and start' 900) ((Texts) -join ' | '); Picture '98-browsers-done'
+            Kept-Words
+        }
+        Part 'The complete setup' {
+            Tools 'Complete setup*'; Start-Sleep 2; Press 'Only check'; $null = Until 'missing or wrong' 200; Picture '99-setup'; Say ((Texts) -join ' | '); Keep-Words; Press 'Set it up'; Is 'everything is there' (Ends 'Everything is there and works' 1100) ((Texts) -join ' | '); Picture '99-setup-done'; Say ((Texts) -join ' | ')
+            Kept-Words
+        }
+        Part 'A fresh Linux with the same files' {
+            Press 'Linux'; Menu 'Debian' 'Start afresh with your files*'; $null = Until 'A fresh Linux with the files' 90; Start-Sleep 2; Picture '99-fresh'; Say ((Texts) -join ' | '); Press 'Make the new Linux'; Maybe 'Close them and go on' 8; Start-Sleep 4; Picture '99-fresh-works'
+            Is 'the new Linux is there' (Until 'is ready and has your files' 3600) ((Texts) -join ' | '); Picture '99-fresh-done'
+            $fresh = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty | Where-Object { $_.DistributionName -like 'Debian*' -and $_.DistributionName -ne 'Debian' } | Select-Object -Last 1 -ExpandProperty DistributionName
+            Is 'with the files of the old one' ((& wsl.exe -d $fresh --exec sh -c 'cat ~/notes.txt; ls ~/shop' | Out-String) -match '(?s)mine.*package.json') "$fresh"; Is 'which is still there' ((InLinux 'cat ~/notes.txt') -eq 'mine')
+        }
+        Part 'What the page of the settings opens' {
+            Press 'Settings'; Start-Sleep 2; Press 'Look now'; Start-Sleep 8; Picture '99-newest'; Say ((Texts) -join ' | '); Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+            Press '*, All versions'; Start-Sleep 8; Is 'the browser opens' (@(Get-Process msedge -ErrorAction SilentlyContinue).Count -gt 0); Picture '99-releases'; Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+        }
+        Part 'Android' {
+            Tools 'Android apps*'; Start-Sleep 5; Picture '99-android'; Keep-Words; Press 'Accept and add'; Is 'the Android SDK is there' (Ends 'The Android SDK is there and works' 1100) ((Texts) -join ' | '); Picture '99-android-done'; Say ((Texts) -join ' | ')
+            Kept-Words
+        }
+        Part 'Health on a real WSL' {
+            Press 'Health'; Start-Sleep 1; Press 'Check now'; Is 'everything works' (Until 'WSL works, from its disks to the internet' 200) ((Texts) -join ' | '); Picture '90-health'; Say ((Texts) -join ' | '); Press 'Linux'
         }
         Part 'Two settings of the command line' {
             Tools 'More tools*'; $null = Until 'GitHub CLI' 60; $was = Bash 'eval $PROMPT_COMMAND; echo $PS1'; $null = Answer 'Turn on', 'Turn off'; Start-Sleep 8; Picture '93-prompt'; Say ((Texts) -join ' | '); $now = Bash 'eval $PROMPT_COMMAND; echo $PS1'; Is 'the line in front of a command is another one' ($was -ne $now) "$was, now $now"
@@ -446,35 +702,6 @@ try {
         }
         Part 'Codex' { Tools 'Try Codex*'; $null = Until 'Codex' 60; Start-Sleep 20; Picture '96-codex'; Say ((Texts) -join ' | ') }
         Part 'Installed programs' { Tools 'Installed programs*'; Is 'they are listed' (Until ' of * programs' 90) ((Texts) -join ' | '); Start-Sleep 2; Picture '97-programs' }
-        # These two back up Debian or need every Linux closed. They come before the large installations, because a backup of all that takes longer than half an hour here.
-        Part 'A folder that Windows protects' {
-            Switch-On 'guard'; Is 'the protection of folders is on' (Test-Path "$out\guard.on"); Press 'Linux'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6
-            Is 'it says that Windows does not let it in' (Until "Windows doesn't let this app into" 90) ((Texts) -join ' | '); Picture '99-guard'; Say ((Texts) -join ' | '); Press 'Open Windows Security*'; Start-Sleep 6; Picture '99-guard-open'; Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force
-            Switch-Off 'guard'; Press 'Try again'; Is 'then it goes on' (Until 'is backed up' 600) ((Texts) -join ' | ')
-        }
-        Part 'WSL is repaired' {
-            $note = InLinux 'cat ~/notes.txt'; Switch-On 'allow'; Press 'Linux'; Press 'Actions for all*'; Start-Sleep 1; Press 'WSL version and repair*'; $null = Until 'The part of Windows' 40; Start-Sleep 2; Picture '99-wsl'; Press 'Repair it*'; Start-Sleep 2; Picture '99-repair'; Say ((Texts) -join ' | ')
-            $up = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $null = Answer 'Close all and repair', 'Repair WSL'; Is 'WSL is installed again' (Until 'WSL is installed again and Linux starts' 400) ((Texts) -join ' | '); Picture '99-repair-done'; Say ((Texts) -join ' | '); Start-Sleep 20; Is 'Windows did not restart' ((Get-CimInstance Win32_OperatingSystem).LastBootUpTime -eq $up); Switch-Off 'allow'; Is 'Debian has its files' ($note -and (InLinux 'cat ~/notes.txt') -eq $note)
-        }
-        Part 'Browser tests' {
-            Tools 'Browser tests*'; Start-Sleep 5; Picture '98-browsers'; Say ((Texts) -join ' | '); Press 'Add the browsers'; Is 'the browsers start' (Until 'The browsers are there and start' 900) ((Texts) -join ' | '); Picture '98-browsers-done'
-        }
-        Part 'The complete setup' {
-            Tools 'Complete setup*'; Start-Sleep 2; Press 'Only check'; $null = Until 'missing or wrong' 200; Picture '99-setup'; Say ((Texts) -join ' | '); Press 'Set it up'; Is 'everything is there' (Until 'Everything is there and works' 1100) ((Texts) -join ' | '); Picture '99-setup-done'; Say ((Texts) -join ' | ')
-        }
-        Part 'Android' {
-            Tools 'Android apps*'; Start-Sleep 5; Picture '99-android'; Press 'Accept and add'; Is 'the Android SDK is there' (Until 'The Android SDK is there and works' 1100) ((Texts) -join ' | '); Picture '99-android-done'; Say ((Texts) -join ' | ')
-        }
-        Part 'A fresh Linux with the same files' {
-            Press 'Linux'; Menu 'Debian' 'Start afresh with your files*'; $null = Until 'A fresh Linux with the files' 90; Start-Sleep 2; Picture '99-fresh'; Say ((Texts) -join ' | '); Press 'Make the new Linux'; Maybe 'Close them and go on' 8; Start-Sleep 4; Picture '99-fresh-works'
-            Is 'the new Linux is there' (Until 'is ready and has your files' 3600) ((Texts) -join ' | '); Picture '99-fresh-done'
-            $fresh = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty | Where-Object { $_.DistributionName -like 'Debian*' -and $_.DistributionName -ne 'Debian' } | Select-Object -Last 1 -ExpandProperty DistributionName
-            Is 'with the files of the old one' ((& wsl.exe -d $fresh --exec sh -c 'cat ~/notes.txt; ls ~/shop' | Out-String) -match '(?s)mine.*package.json') "$fresh"; Is 'which is still there' ((InLinux 'cat ~/notes.txt') -eq 'mine')
-        }
-        Part 'What the page of the settings opens' {
-            Press 'Settings'; Start-Sleep 2; Press 'Look now'; Start-Sleep 8; Picture '99-newest'; Say ((Texts) -join ' | '); Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-            Press '*, All versions'; Start-Sleep 8; Is 'the browser opens' (@(Get-Process msedge -ErrorAction SilentlyContinue).Count -gt 0); Picture '99-releases'; Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-        }
         Say "      wrong lines in the log: $(@((Log) -match 'Error|Exception|Unexpected').Count)"; (Log) -match 'Error|Exception|Unexpected' | Select-Object -Last 20 | ForEach-Object { Say "      $_" }
     }
     elseif ($part -eq 'last') {
@@ -504,10 +731,10 @@ try {
         Part 'Backups in another folder' {
             $before = (Backups).Count; Press 'Backups'; Start-Sleep 2; Press 'More for Debian*'; Start-Sleep 1; Press 'Remove this backup*'; Start-Sleep 2; Picture '103-remove'; Say ((Texts) -join ' | '); Press 'Remove the backup'
             Is 'the backup is removed' (Until 'is removed' 40) ((Texts) -join ' | '); Is 'one file is gone and the others stay' ((Backups).Count -eq $before - 1) "$before, now $((Backups).Name -join ', ')"
-            $null = New-Item -ItemType Directory -Force 'E:\Moved'; Get-ChildItem 'C:\Linux', 'E:\Linux' -File | Where-Object Name -Like 'Debian-*' | Move-Item -Destination 'E:\Moved'; $moved = (Backups).Count
+            $null = New-Item -ItemType Directory -Force 'E:\Moved'; Get-ChildItem 'C:\Linux', 'E:\Linux' -File | Where-Object Name -Like 'Debian-*' | Move-Item -Destination 'E:\Moved'; $null = New-Item -ItemType Directory -Force 'E:\Moved\Copies'; Get-ChildItem 'C:\Copies' -File -ErrorAction SilentlyContinue | Move-Item -Destination 'E:\Moved\Copies'; $moved = (Backups).Count
             Press 'Search all drives'; Is 'they are found in their new folder' (Until 'in the list now' 240) ((Texts) -join ' | '); Start-Sleep 2; Picture '103-found'; Say ((Texts) -join ' | ')
             Get-Process 'WSL Manager' | Stop-Process -Force; Start-Sleep 2; Start-Process $app; $null = Until 'Settings' 60; Start-Sleep 4; Press 'Backups'; Start-Sleep 3; Picture '103-again'; Say ((Texts) -join ' | ')
-            Press 'More for Debian*'; Start-Sleep 1; Press 'Show its file'; Start-Sleep 8; $shown = @(Shown); Is 'after another start of the app the list still leads to the file' ($shown.Count -eq 1 -and $shown[0] -like 'E:\Moved\Debian-*') "$moved moved. $($shown -join ', ')"; Close-Explorer; Press 'Linux'
+            Press 'More for Debian*'; Start-Sleep 1; Press 'Show its file'; Start-Sleep 8; $shown = @(Shown); Is 'after another start of the app the list still leads to the file' ($shown.Count -eq 1 -and $shown[0] -like 'E:\Moved\*Debian-*') "$moved moved. $($shown -join ', ')"; Close-Explorer; Press 'Linux'
         }
         Part 'A login that is gone, and names that are not found' {
             # An added Linux opens as root. So it gets the login of the first one, which then goes away.
@@ -526,9 +753,17 @@ try {
             Start-Sleep 8; Is 'the row is good again without a press' (Until "Your $(@(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Where-Object { $_.GetValue('DistributionName') }).Count) Linux systems work" 15) ((Texts) -join ' | '); Is 'the page beside it notices it too, as it says' (!((Texts) -like '*This page notices it by itself*')) ((Texts) -join ' | '); Is 'and it starts' ((InOther 'echo works') -eq 'works') (InOther 'echo works')
         } }
         Part 'Disks that nobody can read' {
-            $null = & wsl.exe --terminate Other; Start-Sleep 9; $null = New-Item -ItemType Directory -Force 'E:\Spare'; foreach ($name in 'kept', 'half') { Copy-Item (OtherDisk) "E:\Spare\$name.vhdx" }
-            $file = [IO.File]::Open('E:\Spare\half.vhdx', 'Open', 'ReadWrite'); $file.SetLength([long]($file.Length / 2)); $file.Dispose(); $hold = [IO.File]::Open('E:\Spare\kept.vhdx', 'Open', 'ReadWrite', 'None')
-            Press 'Health'; Press 'Look on all drives'; Is 'the one that another program holds is named' (Until 'kept' 240) ((Texts) -join ' | '); Start-Sleep 2; Picture '106-unread'; Say ((Texts) -join ' | '); Is 'the half one is named' ([bool]((Texts) -like '*half*')); Press 'Show its file'; Start-Sleep 8; $shown = @(Shown); Is 'Windows Explorer has exactly this disk chosen' ($shown.Count -eq 1 -and $shown[0] -like 'E:\Spare\*.vhdx') ($shown -join ', '); Close-Explorer; $hold.Dispose(); Press 'Linux'
+            $null = & wsl.exe --terminate Other; Start-Sleep 9; $null = New-Item -ItemType Directory -Force 'E:\Spare'; foreach ($name in 'kept', 'half', 'short') { Copy-Item (OtherDisk) "E:\Spare\$name.vhdx" }
+            $file = [IO.File]::Open('E:\Spare\half.vhdx', 'Open', 'ReadWrite'); $file.SetLength([long]($file.Length / 2)); $file.Dispose(); $file = [IO.File]::Open('E:\Spare\short.vhdx', 'Open', 'ReadWrite'); $file.SetLength(300KB); $file.Dispose(); $hold = [IO.File]::Open('E:\Spare\kept.vhdx', 'Open', 'ReadWrite', 'None')
+            Press 'Health'; Press 'Look on all drives'; Is 'the one that another program holds is named' (Until 'kept' 240) ((Texts) -join ' | '); Start-Sleep 2; Picture '106-unread'; Say ((Texts) -join ' | '); Is 'the one without its table is named' ([bool]((Texts) -like '*short.vhdx*')); $lost = [bool]((Texts) -like '*half.vhdx*'); Press 'Show its file'; Start-Sleep 8; $shown = @(Shown); Is 'Windows Explorer has exactly this disk chosen' ($shown.Count -eq 1 -and $shown[0] -like 'E:\Spare\*.vhdx') ($shown -join ', '); Close-Explorer; $hold.Dispose(); Press 'Linux'
+            # A half disk whose names can still be read is offered as a Linux, and one that can't be read stands in Health. It must be in one of the two.
+            Press 'Add existing*'; $null = Until 'half' 60; Picture '106-add'; Say ((Texts) -join ' | '); $offered = [bool]((Texts) -like '*half*'); Is 'the half one is in one of the two lists' ($lost -or $offered)
+            # Nobody can see from its names that the other half is missing. Windows notices it, and then nothing may have changed.
+            if ($offered) {
+                $sum = (Get-FileHash 'E:\Spare\half.vhdx').Hash; Press 'half*'; Start-Sleep 1; Press 'Use it where it is'; $works = Ends 'is in the list and works' 120; Picture '106-half'; Say ((Texts) -join ' | '); Home2; Start-Sleep 3
+                Is 'the half one is refused' (!$works -and @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty | Where-Object BasePath -like '*E:\Spare*').Count -eq 0); Is 'and it is unchanged' ((Get-FileHash 'E:\Spare\half.vhdx').Hash -eq $sum)
+            }
+            Press 'Linux'; Remove-Item 'E:\Spare' -Recurse -Force
         }
         Part 'A drive that is nearly full' {
             # Its backups go to C: since it lies on E:. So the person chooses E: for them.
@@ -542,9 +777,11 @@ try {
             $null = Answer 'Turn it on', 'Save'; Start-Sleep 5; Picture '102-safe-on'; $plan = Get-ChildItem "$trial\App\Data\Linux\Plans" -Filter *.json | Select-Object -First 1; $text = Get-Content $plan.FullName -Raw; Is 'the plan has the folder' ($text -like '*C:\\Safe*') $text
             # The folder is made with the first backup. So the plan began a month ago, and Windows runs its task now.
             Get-Process 'WSL Manager' | Stop-Process -Force; $null = & wsl.exe --terminate Debian; Start-Sleep 9; Due
-            $task = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -Like 'WSL Manager*' | Select-Object -First 1; Start-ScheduledTask $task.TaskName; Start-Sleep 3; for ($i = 0; $i -lt 200 -and (Get-ScheduledTask $task.TaskName).State -eq 'Running'; $i++) { Start-Sleep 1 }
+            $task = Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -Like 'WSL Manager*' | Select-Object -First 1; Start-ScheduledTask $task.TaskName; Task-Ends $task.TaskName
             Is 'the automatic backup lies in it' (@(Get-ChildItem 'C:\Safe' -Filter 'Debian-*.tar.gz' -ErrorAction SilentlyContinue).Count -eq 1) "$((Get-ScheduledTaskInfo $task.TaskName).LastTaskResult), $((Get-ChildItem 'C:\Safe' -Name -ErrorAction SilentlyContinue) -join ', ')"; Start-Process $app; $null = Until 'Settings' 60; Start-Sleep 4
         }
+        # "folder" asks the same earlier. This is the last word, with all the work since then.
+        Part 'What the app wrote in all' { Only-Data $place (Written $app) }
         Say "      wrong lines in the log: $(@((Log) -match 'Error|Exception|Unexpected').Count)"; (Log) -match 'Error|Exception|Unexpected' | Select-Object -Last 20 | ForEach-Object { Say "      $_" }
     }
     elseif ($part -eq 'held') {
@@ -558,13 +795,46 @@ try {
         }
         Part 'The automatic backup beside it' {
             $before = Made; Kill-App; Due; Run-Task; Is 'no automatic backup is made beside the open move' ((Made) -eq $before) "$before, now $(Made)"
-            Begin-App; Picture '111-held'; $said = (Texts) -join ' | '; Say $said; Is 'the open move is offered' ([bool](Named 'Continue') -or [bool](Named 'Leave it')) $said
+            Begin-App; $null = Until 'Leave it' 60; Picture '111-held'; $said = (Texts) -join ' | '; Say $said; Is 'the open move is offered' ([bool](Named 'Continue') -or [bool](Named 'Leave it')) $said
             # The list names the reason in a column that an open panel hides.
             Is 'the list says what is in the way' ($said -like '*after the unfinished work*') $said
             Menu 'Debian' 'Backups and details'; Start-Sleep 2; Press 'Automatic backup*'; Start-Sleep 2; Picture '112-reason'; $said = (Texts) -join ' | '; Say $said; Is 'the page of the automatic backup says what to do' ($said -like '*Press Continue above the list*') $said
-            Home2; Close-Panel; $null = Answer 'Leave it' 20; Start-Sleep 8; Picture '113-left'; Is 'after the answer Debian is at its old place and works' ((Entry).BasePath -eq $was -and (InLinux 'cat ~/note') -eq 'good') (Entry).BasePath
-            Kill-App; Due; Run-Task; Is 'now the automatic backup is made' ((Made) -eq $before + 1) "$before, now $(Made)"
+            # The answer clears the way, and the app begins the backup that was waiting. Linux cannot be opened while its disk is copied, so nothing is read here until that backup has ended.
+            Home2; Close-Panel; $known = @((Automatic).Id); $null = Answer 'Leave it' 20; $at = $clock.Elapsed.TotalSeconds; $first = New-Automatic $known; Is 'the waiting backup begins by itself after the answer' ([bool]$first) (Told-By (Automatic | Select-Object -Last 1)); Say "      after $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s: $(Told-By $first)"
+            Start-Sleep 6; Picture '113-left'; Is 'after the answer Debian is at its old place' ((Entry).BasePath -eq $was) (Entry).BasePath
+            Kill-App; Say "      killed: $(Told-By (Automatic | Where-Object Id -eq $first.Id))"; Is 'it was killed in the middle' ((Made) -eq $before -and (Automatic | Where-Object Id -eq $first.Id).State -ne 'Done') "$before, now $(Made)"
+            Due; Run-Task; Is 'now the automatic backup is made' ((Made) -eq $before + 1) "$before, now $(Made)"
+            $since = @(Automatic | Where-Object Id -notin $known); $since | ForEach-Object { Say "      $(Told-By $_)" }; Is 'Windows went on with the same one and began no second' ($since.Count -eq 1 -and $since[0].Id -eq $first.Id -and $since[0].State -eq 'Done') (($since | ForEach-Object { Told-By $_ }) -join ' / ')
+            $said = InLinux 'cat ~/note'; Is 'after it Debian opens at the first try, with its files' ($said -eq 'good') $said
             Begin-App; Picture '114-made'; $said = (Texts) -join ' | '; Say $said; Is 'and nothing is in the way any more' ($said -notlike '*after the unfinished work*') $said
+        }
+        # What a person meets who wants to work in this Linux meanwhile, and for how long.
+        Part 'Debian during its automatic backup' {
+            Kill-App; Due; $known = @((Automatic).Id); $before = Made; $at = $clock.Elapsed.TotalSeconds; Begin-App; $one = New-Automatic $known; Is 'the app makes the backup that is due' ([bool]$one)
+            $first = InLinux 'cat ~/note'; Say "      $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s, $(Told-By (Automatic | Where-Object Id -eq $one.Id)). The first answer of Linux: [$first]"
+            Say ((Texts) -join ' | '); Picture '115-automatic'; Press 'Linux'; $said = (Texts) -join ' | '
+            Is 'the list says that it is being backed up' ($said -like '*Being backed up*' -and $said -like '*Opens again afterwards*') $said; Is 'nothing says that Debian is broken' ($said -notlike "*doesn't start*") $said
+            $row = (Window).FindAll($T::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Open'))) | Where-Object { $up = $_; $walk = [Windows.Automation.TreeWalker]::ControlViewWalker; for ($i = 0; $up -and $i -lt 6; $i++) { if ($up.Current.Name -like 'Debian*') { return $true }; $up = $walk.GetParent($up) }; $false } | Select-Object -First 1
+            if ($row) { Is 'Open waits, and says why' (!$row.Current.IsEnabled -and $row.Current.HelpText -like '*automatic backup of Debian is being written*') "enabled: $($row.Current.IsEnabled), it says: $($row.Current.HelpText)" } else { Is 'Debian has its button Open' $false ((Texts) -join ' | ') }
+            # Another way to its files is in the menu. It has to say the same.
+            Menu 'Debian' 'Its files in Windows Explorer'; Start-Sleep 5; Picture '116-open'; $said = (Texts) -join ' | '; Say "      after its files: $said"
+            Is 'its files wait for the same reason' ($said -like '*automatic backup of Debian is being written*' -and $said -notlike "*doesn't start*") $said; Close-Panel
+            $last = $first; $closed = $clock.Elapsed.TotalSeconds; $opens = $null
+            while ($clock.Elapsed.TotalSeconds -lt $at + 3600) {
+                $said = InLinux 'cat ~/note'; $now = Automatic | Where-Object Id -eq $one.Id
+                if ($said -ne $last) { Say "      $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s, $(Told-By $now): [$said]"; $last = $said }
+                if ($said -eq 'good') { $opens = $clock.Elapsed.TotalSeconds; Say "      Debian opens $([math]::Round($opens - $at, 1)) s after the start of the app. The backup then: $(Told-By $now)"; break }
+                if ("$(Told-By $now)" -notlike '*Failed*') { $broken = (Texts) -like "*doesn't start*"; if ($broken) { Is 'the app never calls Debian broken meanwhile' $false ($broken -join ' | '); break } }
+                if ($now.State -in 'Done', 'Failed', 'GivenUp') { break }; Start-Sleep 2
+            }
+            $till = $clock.Elapsed.TotalSeconds + 3600; while ($clock.Elapsed.TotalSeconds -lt $till -and (Automatic | Where-Object Id -eq $one.Id).State -notin 'Done', 'Failed', 'GivenUp') { Start-Sleep 1 }
+            $now = Automatic | Where-Object Id -eq $one.Id; Say "      the backup ended $([math]::Round($clock.Elapsed.TotalSeconds - $at, 1)) s after the start of the app: $(Told-By $now)"; Is 'the backup is made all the same' ($now.State -eq 'Done' -and (Made) -eq $before + 1) "$(Told-By $now) $before, now $(Made)"
+            $said = InLinux 'cat ~/note'; Is 'after it Debian opens at the first try' ($said -eq 'good') $said; Start-Sleep 20; Picture '117-after'
+            $said = (Texts) -join ' | '; Say $said; Is 'the list is back to normal by itself' ($said -notlike '*Being backed up*' -and $said -notlike "*doesn't start*") $said
+            # The message of the refused press stays until a person closes it. Without it, a new one would show that the files are still refused.
+            Home2; if (Named 'Dismiss') { Press 'Dismiss'; Start-Sleep 1 }; Is 'the message of before is closed' (((Texts) -join ' | ') -notlike '*is being written*') ((Texts) -join ' | ')
+            Menu 'Debian' 'Its files in Windows Explorer'; Start-Sleep 6; $said = (Texts) -join ' | '; Picture '118-files'; Is 'and its files open' ($said -notlike '*is being written*' -and $said -notlike "*doesn't start*" -and @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL -like '*wsl*Debian*' }).Count -ge 1) $said
+            (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL -like '*wsl*Debian*' } | ForEach-Object { $_.Quit() }
         }
         $null = InLinux 'rm -f ~/large; sync'
         Say "      wrong lines in the log: $(@((Log) -match 'Error|Exception|Unexpected').Count)"; (Log) -match 'Error|Exception|Unexpected' | Select-Object -Last 20 | ForEach-Object { Say "      $_" }
@@ -618,7 +888,18 @@ try {
         function To($name, $n = 45) { for ($i = 0; $i -lt $n; $i++) { if ((Focus).Name -like $name) { return $true }; Key $TAB; Start-Sleep -Milliseconds 250 }; $false }
         function Front { $null = [Try.Keys]::SetForegroundWindow((Get-Process 'WSL Manager').MainWindowHandle); Start-Sleep 1 }
         # What Narrator says by itself while something goes on.
-        function Listen($seconds, $end) { $last = ''; $till = $clock.Elapsed.TotalSeconds + $seconds; while ($clock.Elapsed.TotalSeconds -lt $till) { Start-Sleep 2; $h = Heard; if ($h -ne $last) { Say "      by itself -> $h"; $last = $h }; if ($end -and (@(Texts) -like "*$end*")) { Start-Sleep 3; $h = Heard; Say "      at the end -> $h"; return $h } }; $last }
+        # Asked twice without news between, Narrator repeats its own answer "Copied last phrase to clipboard". That is no word about the app, so what it said before counts.
+        function Listen($seconds, $end) {
+            $last = ''; $till = $clock.Elapsed.TotalSeconds + $seconds
+            while ($clock.Elapsed.TotalSeconds -lt $till) {
+                Start-Sleep 2; $isEnd = $end -and (@(Texts) -like "*$end*"); if ($isEnd) { Start-Sleep 3 }
+                # To hear the last words takes keys, and these silence what Narrator says just then. So after the first steps it stays undisturbed until the end is on the screen.
+                if (!$isEnd -and $end -and $clock.Elapsed.TotalSeconds -gt $till - $seconds + 15) { continue }
+                $h = Heard; if ($h -notlike 'Copied last phrase*' -and $h -ne '(nothing)' -and $h -ne $last) { Say "      by itself -> $h"; $last = $h }
+                if ($isEnd) { break }
+            }
+            $last
+        }
         # Goes on with Tab until a field of this kind has the focus.
         function ToKind($kind, $name, $n = 45) { for ($i = 0; $i -lt $n; $i++) { $f = Focus; if ($f.Kind -eq $kind -and $f.Name -like $name) { return $true }; Key $TAB; Start-Sleep -Milliseconds 250 }; $false }
         # A page or a question of an earlier part can still be open, so the app starts anew.
@@ -635,7 +916,8 @@ try {
             Press 'Linux'; Front; Is 'Tab reaches Install Linux' (To 'Install Linux*'); Step $ENTER 'Enter '; Start-Sleep 2
             Is 'Tab reaches Change' (To 'Change: Name and place'); Step $ENTER 'Enter '; Start-Sleep 1; Say "      then: $((Focus).Kind) $((Focus).Name)"
             Is 'Tab reaches the name' (ToKind 'Edit' '*ame*'); if ((Focus).Name -like 'Your name*') { Key $TAB; Is 'Tab reaches the second name' (ToKind 'Edit' 'Name*') }
-            Say "      at: $((Focus).Name)"; Key $CTRL, 0x41; foreach ($c in 'UBUNTU'.ToCharArray()) { Key ([byte]$c) }; Start-Sleep 2; Say "      typed -> $(Heard)"
+            # Debian is there in every state that this part can start from. Ubuntu is there only when an earlier part made it.
+            Say "      at: $((Focus).Name)"; Key $CTRL, 0x41; foreach ($c in 'DEBIAN'.ToCharArray()) { Key ([byte]$c) }; Start-Sleep 2; Say "      typed -> $(Heard)"
             Step $TAB 'after a name that is taken '; Picture '77-taken'
             Is 'Tab goes on to Install' (To 'Install U*'); Step $ENTER 'Install with that name '; Start-Sleep 1; Say "      -> $(Heard) [$((Focus).Kind) $((Focus).Name)]"
             Is 'back at the name' (ToKind 'Edit' 'Name*'); Key $CTRL, 0x41; foreach ($c in 'VOICE'.ToCharArray()) { Key ([byte]$c) }; Start-Sleep 2; Say "      a good name -> $(Heard)"; Step $TAB 'after a good name '
@@ -660,17 +942,6 @@ try {
             Is 'the settings are as before' ((Kept) -eq $settings) "$(Kept) <> $settings"; Is 'the automatic backup is as before' ((Plan) -and (Plan).Name -eq $plan) (Plan).Name
         }
         function Leads-Here { Is 'the task of Windows starts the program at its new place' ((Task-Leads) -eq $app) (Task-Leads); Is 'a message of Windows opens the program at its new place' ((Link-Leads) -eq $app) (Link-Leads) }
-        # allow.ps1 asks Windows which files these programs wrote since the beginning.
-        function Written([string[]]$programs) {
-            Set-Content "$out\programs.txt" $programs -Encoding UTF8; Remove-Item "$out\written.txt" -ErrorAction SilentlyContinue; Switch-On 'written'; Switch-Off 'written'
-            @(Get-Content "$out\written.txt" -Encoding UTF8 -ErrorAction SilentlyContinue)
-        }
-        function Only-Data($folder, [string[]]$files) {
-            Say "      it wrote $($files.Count) files, $(@($files -like "$folder\Data*").Count) of them in Data"; $else = @($files | Where-Object { $_ -notlike "$folder\Data*" }); $else | Select-Object -First 60 | ForEach-Object { Say "      outside: $_" }
-            Is 'Windows has written down what the app wrote' ($files.Count -gt 0)
-            # Windows itself keeps a list of used files and folders in the program that opens its dialogs.
-            Is 'the app writes only into Data' (@($else | Where-Object { $_ -notlike '*\AppData\*\Microsoft\Windows\*' }).Count -eq 0) (@($else | Select-Object -First 5) -join ', ')
-        }
         $script:faults = @((Log) -match 'Unexpected|Exception').Count
         Add-Type -AssemblyName System.IO.Compression.FileSystem; if (!(Test-Path $new)) { [IO.Compression.ZipFile]::ExtractToDirectory("$trial\app.zip", $new) }
         Part 'What the app wrote so far' {
@@ -682,10 +953,12 @@ try {
         }
         Part 'The folder moves while work is open' {
             Switch-On 'stick'; Goes-To 'E:\Moved'; $settings = Kept; $plan = (Plan).Name; Is 'before: the task leads to this program' ((Task-Leads) -eq $app) (Task-Leads); Is 'before: the messages lead to this program' ((Link-Leads) -eq $app) (Link-Leads)
-            Menu 'Debian' 'Back up now'; $null = Answer 'Back up', 'Back up now' 20; Start-Sleep 4; Kill-App
+            # A small Debian is backed up in twenty seconds. The work has to be open when the program is killed, so there is more to copy.
+            $open = @(Automatic | Where-Object State -notin 'Done', 'GivenUp'); Is 'no automatic backup is on its way' (!$open) (($open | ForEach-Object { Told-By $_ }) -join ' / ')
+            $null = InLinux 'head -c 2500000000 /dev/urandom >~/large; sync'; Menu 'Debian' 'Back up now'; Maybe 'Close them and back up' 6; Start-Sleep 6; Kill-App; Is 'half a backup is there' ([bool](Get-ChildItem 'C:\', 'E:\' -Depth 2 -File -Filter 'Debian-*.unfinished' -ErrorAction SilentlyContinue)) ((Get-ChildItem 'C:\', 'E:\' -Depth 2 -File -Filter 'Debian-*' -ErrorAction SilentlyContinue).FullName -join ', ')
             $null = New-Item -ItemType Directory -Force (Split-Path $moved); Move-Item -LiteralPath $place $moved; Use $moved; Begin-App; Picture '140-moved'; Say ((Texts) -join ' | ')
-            Is 'the open backup is offered' ([bool](Named 'Continue')) ((Texts) -join ' | '); Press 'Continue'; Is 'it goes on and ends well' (Until 'Debian is backed up' 600) ((Texts) -join ' | '); Close-Panel
-            Same-As-Before $settings $plan; Leads-Here; Is 'nothing is written at the old place' (!(Test-Path "$trial\App"))
+            $null = Until 'Continue' 60; Is 'the open backup is offered' ([bool](Named 'Continue')) ((Texts) -join ' | '); Press 'Continue'; Is 'it goes on and ends well' (Ends 'Debian is backed up' 3600) ((Texts) -join ' | '); Close-Panel
+            Same-As-Before $settings $plan; Leads-Here; Is 'nothing is written at the old place' (!(Test-Path "$trial\App")); $null = InLinux 'rm -f ~/large; sync'
             Kill-App; Due; Run-Task; Is 'closed, the automatic backup is made from there' (@(Get-ChildItem 'E:\Moved' -Filter 'Debian-*.tar.gz' -ErrorAction SilentlyContinue).Count -ge 1) ((Get-ChildItem 'E:\Moved' -Name -ErrorAction SilentlyContinue) -join ', '); Begin-App
         }
         Part 'A newer version takes the place of App and the program' {
@@ -696,8 +969,8 @@ try {
         if (Test-Path "$trial\earlier.zip") {
             Part 'The data of an earlier version' {
                 # The earlier version works with the same Linux. Then its Data goes into the new folder, as the manual says.
-                Kill-App; [IO.Compression.ZipFile]::ExtractToDirectory("$trial\earlier.zip", "$trial\Earlier"); Use (Get-ChildItem "$trial\Earlier" -Filter 'WSL Manager.exe' -Recurse | Select-Object -First 1).DirectoryName
-                Begin-App; Goes-To 'E:\Earlier'; Press 'Settings'; Start-Sleep 3; Press 'Dark'; Start-Sleep 3; Picture '142-earlier'; $settings = Kept; $plan = (Plan).Name; Kill-App
+                Kill-App; Remove-Item -LiteralPath "$trial\Earlier", "$trial\Next" -Recurse -Force -ErrorAction SilentlyContinue; [IO.Compression.ZipFile]::ExtractToDirectory("$trial\earlier.zip", "$trial\Earlier"); Use (Get-ChildItem "$trial\Earlier" -Filter 'WSL Manager.exe' -Recurse | Select-Object -First 1).DirectoryName
+                Begin-App; Goes-To 'E:\Earlier'; Press 'Settings'; Start-Sleep 3; Choose 'Look' 'Dark'; Start-Sleep 3; Picture '142-earlier'; $settings = Kept; $plan = (Plan).Name; Kill-App
                 [IO.Compression.ZipFile]::ExtractToDirectory("$trial\app.zip", "$trial\Next"); Copy-Item "$place\Data\*" "$trial\Next\wsl-manager\Data" -Recurse; $script:faults = @((Log) -match 'Unexpected|Exception').Count
                 Use "$trial\Next\wsl-manager"; Begin-App; Picture '143-next'; Say ((Texts) -join ' | '); Same-As-Before $settings $plan; Is 'the task starts the new program' ((Task-Leads) -eq $app) (Task-Leads)
                 Kill-App; Due; Run-Task; Is 'the automatic backup goes on' (@(Get-ChildItem 'E:\Earlier' -Filter 'Debian-*.tar.gz' -ErrorAction SilentlyContinue).Count -ge 1) ((Get-ChildItem 'E:\Earlier' -Name -ErrorAction SilentlyContinue) -join ', ')
@@ -708,8 +981,12 @@ try {
         Part 'The first start of an ordinary account' {
             # Another person without the rights of an administrator, who never had this app or a Linux.
             Kill-App; Use "$trial\Ana\wsl-manager"; $secret = ConvertTo-SecureString (Get-Content "$trial\ana.txt") -AsPlainText -Force; $ana = New-Object Management.Automation.PSCredential 'Ana', $secret
-            Start-Process cmd.exe '/c exit' -Credential $ana -LoadUserProfile -WorkingDirectory 'C:\' -Wait; Switch-On 'watch'; Switch-Off 'watch'
-            Start-Process $app -Credential $ana -LoadUserProfile -WorkingDirectory 'C:\'; Is 'the form for the first Linux is there' (Until 'Install Ubuntu' 60) ((Texts) -join ' | '); Start-Sleep 5; Picture '144-ordinary'
+            # The first program of an account makes its profile. Windows lets nobody wait for a program of another account that has ended already.
+            Start-Process cmd.exe '/c exit' -Credential $ana -LoadUserProfile -WorkingDirectory 'C:\'; for ($i = 0; $i -lt 60 -and !(Test-Path 'C:\Users\Ana'); $i++) { Start-Sleep 1 }; Start-Sleep 10; Switch-On 'watch'; Switch-Off 'watch'
+            Start-Process $app -Credential $ana -LoadUserProfile -WorkingDirectory 'C:\'; # Without anything on the drives the form for the first Linux comes. When an earlier part left a backup there, the app offers it, and the form is one press away.
+            $left = @(Get-ChildItem 'C:\Linux', 'E:\' -Recurse -Depth 2 -File -Include '*.tar.gz', '*.vhdx' -ErrorAction SilentlyContinue)
+            if ($left) { Is 'what lies on the drives is offered' (Until 'Your Linux from before is here' 60) "$($left.FullName -join ', ') / $((Texts) -join ' | ')"; Picture '144-found'; Press 'Install a new Linux instead' }
+            Is 'the form for the first Linux is there' (Until 'Install Ubuntu' 60) ((Texts) -join ' | '); Start-Sleep 5; Picture '144-ordinary'
             Is 'it has its settings in its own folder' (Test-Path "$place\Data") ((Get-ChildItem $place -Name) -join ', '); $files = Written $app; Only-Data $place $files; Set-Content "$out\first-start.txt" $files -Encoding UTF8
             Switch-On 'end'; Switch-Off 'end'; Use "$trial\App"; Begin-App
         }
@@ -758,7 +1035,8 @@ try {
 catch { Is $part $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"; $whole = $true }
 # Whatever happened, the next part begins at once. A part that could not even say what stopped it leaves a file, and later.ps1 says it.
 finally {
-    if (!$whole) { Set-Content "$out\$part.silent" "$($Error[0])" }
-    Copy-Item "$place\Data\log.txt" "$out\log-$part.txt" -ErrorAction SilentlyContinue
-    New-Item -ItemType File "$out\$part.ended" -Force | Out-Null
+    if ($called -eq 'guard-copy') { Get-Process 'WSL Manager' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Copy-Item -LiteralPath "$trial\kept.exe" $app -Force }
+    if (!$whole) { Set-Content "$out\$called.silent" "$($Error[0])" }
+    Copy-Item "$place\Data\log.txt" "$out\log-$called.txt" -ErrorAction SilentlyContinue
+    New-Item -ItemType File "$out\$called.ended" -Force | Out-Null
 }

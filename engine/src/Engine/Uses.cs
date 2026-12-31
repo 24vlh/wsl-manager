@@ -50,7 +50,7 @@ public sealed partial class Engine
         if (Owner(linux) is { Length: > 0 } owner) return new LinuxUse(true, [new RunningProgram(owner, "", "", default, 1, [], [owner.Replace(' ', '-')])], 0, []);
         string said;
         try { said = await Ask(linux.Id, "root", Script("uses.sh"), [], stop, ShortPatience).ConfigureAwait(false); }
-        catch (Problem problem) when (problem.Code is Problem.LinuxFailed or Problem.WindowsFailed or Problem.NoAnswer) { return LinuxUse.Unknown(problem) with { Disks = OtherDisks(linux.Id) }; }
+        catch (Problem problem) when (problem.Code is Problem.LinuxFailed or Problem.WindowsFailed or Problem.NoAnswer or Problem.TargetBusy) { return LinuxUse.Unknown(problem) with { Disks = OtherDisks(linux.Id) }; }
         var use = Use.Read(said);
         Remember(linux.Id, use.Disks);
         return use;

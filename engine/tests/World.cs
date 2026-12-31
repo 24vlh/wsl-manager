@@ -706,6 +706,8 @@ internal sealed class World : IWsl, IDisposable
         if (linux.State != LinuxState.Ready || !File.Exists(linux.Disk)) throw new Problem(Problem.DiskMissing);
         if (!running.ContainsKey(id))
         {
+            // Word for word what WSL said in Windows on 31 December 2026 while it saved a Linux.
+            if (busy.Contains(id)) throw new Problem(Problem.WindowsFailed, "An install, uninstall, or conversion is in progress for this distribution.", ("exit", "-1"), ("code", "Wsl/Service/CreateInstance/E_ILLEGAL_STATE_CHANGE"));
             try { Start(linux); }
             catch (IOException error) { throw new Problem(Problem.WindowsFailed, error.Message); }
             Starts.Add(id);

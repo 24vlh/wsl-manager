@@ -336,7 +336,7 @@ public sealed class MainWindow : AppShell
 
     /// <summary>Why this Linux can't be opened now. Null when it can.</summary>
     /// <summary>After going back another one stands in the row, and the work was ordered for the one before.</summary>
-    internal string? WhyClosed(LinuxRow row) => closed.Contains(row.Id) || row.Work is { } work && closed.Contains(work.Linux.ToString()) ? Lang.Say("act.busy", row.Name) : null;
+    internal string? WhyClosed(LinuxRow row) => row.Now == RowNow.Saving ? Lang.Say("problem.target-busy.saves", row.Name) : closed.Contains(row.Id) || row.Work is { } work && closed.Contains(work.Linux.ToString()) ? Lang.Say("act.busy", row.Name) : null;
     internal bool HasOthers(LinuxRow row) => pc!.Linux.Any(one => one.Id != row.Id && one.IsMine);
     internal string BackupFolder(LinuxRow row) => row.Plan?.Folder ?? pc!.Proposal.BackupFolder;
 
@@ -472,7 +472,7 @@ public sealed class MainWindow : AppShell
         var its = Find(lost.Of);
         if (its is not { Now: RowNow.DiskMissing }) ClosePanel();
         else if (!lost.Holds(its, pc)) Open(new MissingPanel(this, manager, its, pc));
-        if (its is { Now: RowNow.Ready or RowNow.Running }) Tell(Outcome.Verified, Lang.Say("missing.back", its.Name));
+        if (its is { Now: RowNow.Ready or RowNow.Running or RowNow.Saving }) Tell(Outcome.Verified, Lang.Say("missing.back", its.Name));
     }
 
     private async Task LookOnce()

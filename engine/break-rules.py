@@ -88,6 +88,13 @@ rules = [
  ('health: a Linux that only reads counts as good', health, 'if ((await engine.Ask(asked!.Id, "root", Writes, [], stop).ConfigureAwait(false)).Trim() == "read-only") throw', 'if ((await engine.Ask(asked!.Id, "root", Writes, [], stop).ConfigureAwait(false)).Trim() == "x") throw', ['each part says']),
  ('window: the list shows the name of the work', jobs, 'HasSwitched && Guid.TryParse(this["made"], out var made)', 'false && Guid.TryParse(this["made"], out var made)', ['plan goes along']),
  ('window: a message that Windows did not take is lost', window, '&& show(row)) engine.Told(row.Linux.Id, DateTime.Now);', ') { show(row); engine.Told(row.Linux.Id, DateTime.Now); }', ['Windows hears of']),
+ ('locked: a Linux that WSL saves counts as broken', engine, 'EndsWith("E_ILLEGAL_STATE_CHANGE", StringComparison.OrdinalIgnoreCase)', 'EndsWith("NO_SUCH_CODE", StringComparison.OrdinalIgnoreCase)', ['another program saves a Linux']),
+ ('locked: nobody hears that it is the automatic backup', engine, '("saves", IsSaving(job) ? "1" : "")', '("saves", "")', ['is closed and never called broken']),
+ ('locked: it stays closed while the written file is checked', engine, ' || job.Note.Facts.GetValueOrDefault("file.bytes", "").Length > 0) return false;', ') return false;', ['is closed and never called broken']),
+ ('locked: one that was cut off keeps it closed', engine, 'return File.Exists(Path.Combine(NotesFolder, job.Note.Id + ".lock"));', 'return true;', ['keeps no Linux closed']),
+ ('locked: a check of the health calls it broken', health, 'when (part is "starts" && problem.Code == Problem.TargetBusy)', 'when (part is "none" && problem.Code == Problem.TargetBusy)', ['another program saves a Linux']),
+ ('locked: the list says nothing', window, 'saves.Contains(linux.Id) ? RowNow.Saving : ', '', ['is closed and never called broken']),
+ ('locked: the window waits for the end of the backup', window, 'plans = Quietly(() => RunPlans(closing.Token));', 'await Quietly(() => RunPlans(closing.Token));', ['window looks on while']),
 ]
 wanted = [rule for rule in rules if not only or any(word in rule[0] for word in only)][share[0] - 1::share[1]]
 stale = [name for name, path, old, _, _ in wanted if (project / path).read_text(encoding='utf-8').count(old) != 1]

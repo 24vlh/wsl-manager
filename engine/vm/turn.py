@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One turn in a free test VM: turn.py NUMBER, after pack.sh NUMBER. Results go to WORK/runs/NUMBER/.
-First the pictures of the window as app/build.sh made it last, then the real engine when cli.zip of this run is there. "pictures" as a second word: only these. "screens=A,B" after it: only of these screens. "review" after it: only those of every screen by itself. "checks" after it: only the checks, without pictures. "taken" after it: without those that "review" takes, because a run of the same build has them already. "keep" after it: a stop leaves the VM on and reserved, so that the same words with "again" go on with what is there. "small" after it: on the small screen that a new VM has. "plant" after it: first a window of another program lies over the app on purpose, and the pictures have to notice it. "engine": without them. "short" after it: only what the last run did not prove. "stick": only the sticks. "fresh": only the first Linux on a Windows without WSL, by the command line. "first": the same through the real window, then every job. "parts=A,B" behind it: only these parts of the jobs. "points=PART:Name|Name" behind that: only these points of one part, by their names in drive.ps1. "again" behind it: a run that lost its connection goes on in the VM that it still has. "complete": everything once, that is a round. "steps=A,B" behind it: only these of its steps, in this order: first, review, window, screens, engine. "complete again" goes on where such a turn was and repeats nothing.
+First the pictures of the window as app/build.sh made it last, then the real engine when cli.zip of this run is there. "pictures" as a second word: only these. "screens=A,B" after it: only of these screens. "review" after it: only those of every screen by itself. "checks" after it: only the checks, without pictures. "taken" after it: without those that "review" takes, because a run of the same build has them already. "keep" after it: a stop leaves the VM on and reserved, so that the same words with "again" go on with what is there. "small" after it: on the small screen that a new VM has. "plant" after it: first a window of another program lies over the app on purpose, and the pictures have to notice it. "engine": without them. "short" after it: only what the last run did not prove. "stick": only the sticks. "fresh": only the first Linux on a Windows without WSL, by the command line. "first": the same through the real window, then every job. "parts=A,B" behind it: only these parts of the jobs. "points=PART:Name|Name" behind that: only these points of one part, by their names in drive.ps1. "again" behind it: a run that lost its connection goes on in the VM that it still has. "complete": everything once, that is a round. "steps=A,B" behind it: only these of its steps, in this order: first, review, trial, window, screens, engine. "trial" runs the newest points of drive.ps1 once on a small Linux. When one of them is wrong it stops and keeps the VM. Correct the script and go on with "again", which tries the new one. "complete again" goes on where such a turn was and repeats nothing.
 Stops at the first reply that isn't right and says so. Never repeats a command. What it started, it ends."""
 import hashlib, json, os, subprocess, sys, time, zipfile
 from pathlib import Path
@@ -47,7 +47,6 @@ def first(rest=True):
     say('program', digest(app / 'out/app/WSL Manager.exe'), 'archive', digest(given)); given.replace(run / 'app.zip')
     own = ('first.ps1', 'drive.ps1', 'broken.ps1', 'allow.ps1')
     for name in own: (run / name).write_bytes((here / name).read_bytes())
-    if PARTS: (run / 'parts.txt').write_text(PARTS)
     # A name that no part has would leave everything out without a word.
     part, _, points = POINTS.partition(':'); points = [name for name in points.split('|') if name]; some = f'only-{part}.txt'
     if strange := [name for name in points if f"Part '{name}'" not in (here / 'drive.ps1').read_text()]: sys.exit(f'drive.ps1 has no such point: {", ".join(strange)}')
@@ -55,7 +54,7 @@ def first(rest=True):
     # A version from before, when files/earlier.zip is there: its data has to go on working in the new one.
     earlier = files / 'earlier.zip'
     if earlier.exists(): (run / earlier.name).unlink(missing_ok=True); os.link(earlier, run / earlier.name)
-    for name in ('app.zip', *(['earlier.zip'] if earlier.exists() else []), *own, *(['parts.txt'] if PARTS else []), *([some] if points else [])): push(name)
+    for name in ('app.zip', *(['earlier.zip'] if earlier.exists() else []), *own, *([some] if points else [])): push(name)
     (run / earlier.name).unlink(missing_ok=True)
     ready()
     # Windows can install its own updates at the same time, and then it needs several minutes to get ready.
@@ -71,16 +70,22 @@ def first(rest=True):
     out = later()
     call('pull', '-FileName', 'result.zip'); say('result', digest(run / 'result.zip'))
     return 'FINISHED' in out
-def later():
+# What nobody has seen yet comes first and what already passed later. "start" brings back the state after the first Linux, so a block needs nothing from the one before. "last" needs the backups of "work", and "locked" ends on a locked PC.
+ORDER = 'after start-0 start-1 newer start-2 three held message folder voice start-3 work others stops check last locked'.split()
+def later(parts=None):
     """later.ps1 runs once in the VM, through all parts. Each call here only asks how far it is, so after a lost connection it is asked again and nothing is repeated."""
-    out = ''; name = f"later-{digest(here / 'later.ps1')[:6]}.ps1"; put(name, (here / 'later.ps1').read_text())
-    for _ in range(200):
+    drive = f"drive-{digest(here / 'drive.ps1')[:8]}.ps1"; put(drive, (here / 'drive.ps1').read_text())
+    text = (here / 'later.ps1').read_text().replace('PARTS', ','.join(parts or (['after', *PARTS.split(',')] if PARTS else ORDER))).replace('DRIVE', drive)
+    out = ''; name = f'later-{hashlib.sha256(text.encode()).hexdigest()[:6]}.ps1'; put(name, text)
+    for _ in range(600):
         try: out, _ = script('desktop', name, allow=(0, 3))
         except RuntimeError:
             if status()['pending'] != 'exec': raise
             call('cancel', allow=(0, 1)); ready()
             if status()['pending']: raise
             continue
+        for line in out.splitlines():
+            if line.startswith('READY ') and not (run / (pack := line[6:].strip())).exists(): call('pull', '-FileName', pack, allow=(0, 1))
         if 'GOING ON' not in out: break
     return out
 def ready():
@@ -101,6 +106,15 @@ def part(name, work):
     except RuntimeError as error: say(name, error); good = False
     ended[name] = good is not False; noted('ended.json', {name: ended[name]}); say('PART', name, 'complete' if ended[name] else 'NOT COMPLETE')
 ended = {}
+def trial():
+    """The newest points once, before hours go into the whole. A wrong one stops the turn and keeps the VM."""
+    out = later(['after', 'start-0', 'trial'])
+    left = run / f"part-trial-{digest(here / 'drive.ps1')[:8]}.zip"
+    if not left.exists(): sys.exit('STILL MINE, the trial left nothing:\n' + out[-900:])
+    with zipfile.ZipFile(left) as z: said = z.read('report.txt').decode('utf-8-sig')
+    said = said[said.rindex('######## PART trial'):]; wrong = [line.strip() for line in said.splitlines() if ' WRONG ' in line]
+    if wrong or 'FINISHED' not in out: sys.exit('STILL MINE, the trial went wrong:\n' + '\n'.join(wrong or [out[-900:]]))
+    return True
 def rest_of_window():
     out = later()
     call('pull', '-FileName', 'result.zip'); (run / 'result.zip').rename(run / 'window.zip'); say('window', digest(run / 'window.zip'))
@@ -134,8 +148,8 @@ def complete():
     def screens():
         # The window ended on a locked PC.
         call('restart'); ready(); pictures()
-    steps = {'first': ('first Linux', begins), 'review': ('pictures for the review', lambda: pictures(review=True)), 'window': ('all jobs of the window', rest_of_window), 'screens': ('all screens', screens), 'engine': ('engine on three systems', engine)}
-    for name in STEPS or ('first', 'window', 'screens', 'engine'): part(*steps[name])
+    steps = {'first': ('first Linux', begins), 'review': ('pictures for the review', lambda: pictures(review=True)), 'trial': ('the newest points once', trial), 'window': ('all jobs of the window', rest_of_window), 'screens': ('all screens', screens), 'engine': ('engine on three systems', engine)}
+    for name in STEPS or ('first', 'trial', 'window', 'screens', 'engine'): part(*steps[name])
     return all(ended.values())
 def pictures(review=False):
     """All screens. "review": it ends as soon as those for the review are there, and the next call goes on behind them."""

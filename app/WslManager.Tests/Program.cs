@@ -822,6 +822,7 @@ internal static class Screens
         ("Files", () => SampleManager.Four(), screen => Backup(screen).Press(Say("Get single files…")).Wait(600)),
         ("Beside", () => SampleManager.Four(), screen => Backup(screen).Press(Say("Open as a second Linux…")).Wait(300)),
         ("MissingFound", () => SampleManager.Four().Moved(), screen => screen.Wait(400)),
+        ("SavingItself", () => SampleManager.Four(isMissing: false).Saving(), screen => Details(screen, "Shop").Wait(300)),
         ("Cause", () => SampleManager.Four(isMissing: false).Broken(), screen => screen.Wait(300).Press(Say("Show why")).Wait(200).Press(Say("Show what Linux says")).Wait(200)),
         ("RoomAsk", () => SampleManager.Four(), screen => Leads(Details(screen, "Shop"), "Make it smaller…").Press(Lang.Say("room.go", Lang.Size(7L << 30))).Wait(400)),
         ("Room", () => SampleManager.Four(), screen => Leads(Details(screen, "Shop"), "Make it smaller…")),

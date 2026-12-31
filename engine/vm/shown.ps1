@@ -19,7 +19,7 @@ Set-Content "$PSScriptRoot\NAME.last" $LASTEXITCODE; Move-Item "$PSScriptRoot\NA
 '@ | Set-Content "$PSScriptRoot\run-$name" -Encoding ASCII
     $null = Register-ScheduledTask -TaskName $task -Force -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\run-$name`"" -WorkingDirectory $PSScriptRoot) `
         -Principal (New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -LogonType Interactive -RunLevel Limited) `
-        -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes $(if ($long) { 720 } else { 10 })))
+        -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes $(if ($long) { 2880 } else { 10 })))
     Start-ScheduledTask $task
 }
 while ((Get-Date) -lt $end -and !(Test-Path $ended)) { Start-Sleep -Milliseconds 500 }
@@ -28,5 +28,7 @@ if ($long -and (Test-Path $report)) {
     for ($i = $from; $i -lt $to; $i++) { $lines[$i].Substring(0, [Math]::Min(300, $lines[$i].Length)) }; Set-Content $told $to
 }
 if ((Test-Path $said) -and (!$long -or (Test-Path $ended))) { Get-Content $said -Encoding UTF8 }
+# turn.py fetches what a part left as soon as the part has ended.
+if ($long) { Get-ChildItem "$PSScriptRoot\part-*.zip" | ForEach-Object { "READY $($_.Name)" } }
 if (!(Test-Path $ended)) { "$name has no end yet, its task is $((Get-ScheduledTask $task).State)"; 'GOING ON'; exit 3 }
 exit [int](Get-Content $ended)

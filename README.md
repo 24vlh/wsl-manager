@@ -13,8 +13,8 @@ WSL Manager puts Linux on a Windows PC and looks after it. One press installs Ub
 
 You need Windows 11 on a PC with an Intel or AMD processor. WSL doesn't have to be there. The app installs it, or updates one that is older than 3.0.5, and Windows asks for permission.
 
-1. Download `WSL-Manager-1.0.0-rc.1.build.2-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/24vlh/wsl-manager/releases).
-2. In PowerShell, run `Get-FileHash .\WSL-Manager-1.0.0-rc.1.build.2-win-x64.zip` and compare the result with the line in `SHA256SUMS.txt`.
+1. Download `WSL-Manager-1.0.0-rc.1.build.3-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/24vlh/wsl-manager/releases).
+2. In PowerShell, run `Get-FileHash .\WSL-Manager-1.0.0-rc.1.build.3-win-x64.zip` and compare the result with the line in `SHA256SUMS.txt`.
 3. Extract the ZIP and open **WSL Manager.exe** in the folder `wsl-manager`.
 
 Nothing is installed, and .NET is included. The program is not signed, so Windows may ask once whether to open it. It never runs as administrator.

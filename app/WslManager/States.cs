@@ -61,6 +61,7 @@ internal static class States
     public static (State, string?, string, string) Now(LinuxRow row) => row.Now switch
     {
         RowNow.Running => (State.Active, "play", Lang.Say("now.running"), ""),
+        RowNow.Saving => (State.Inactive, "clock", Lang.Say("now.saving"), Lang.Say("now.saving.why")),
         RowNow.DiskMissing => (State.Error, null, Lang.Say("now.missing"), Lang.Say(row.Found is { IsDeleted: true } ? "now.missing.bin" : row.IsDriveAway ? "now.missing.drive" : "now.missing.gone", Drive(row.Linux.Folder))),
         RowNow.DiskMoved => (State.Caution, null, Lang.Say("now.moved", Drive(row.Found!.File)), Lang.Say("now.moved.why")),
         RowNow.Broken => (State.Error, null, Lang.Say("now.broken"), Lang.Say("now.cause." + row.Cause!.Code)),

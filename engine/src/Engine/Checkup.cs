@@ -67,6 +67,8 @@ public sealed class Checkup(Engine engine)
             begins?.Invoke(part);
             Finding said;
             try { said = new Finding(part, true, Facts: await Look(part, mine, asked, stop).ConfigureAwait(false)); }
+            // Work outside this program closed it. That is no fault, and nobody knows yet whether it starts.
+            catch (Problem problem) when (part is "starts" && problem.Code == Problem.TargetBusy) { said = new Finding(part, null, problem.Code, problem.Detail, problem.Facts); }
             catch (Problem problem) { said = new Finding(part, false, problem.Code, problem.Detail, problem.Facts); }
             Found(said);
         }

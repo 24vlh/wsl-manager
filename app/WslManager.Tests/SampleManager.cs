@@ -192,8 +192,11 @@ public sealed partial class SampleManager : IManager
     public Task TakeBack(Target linux) => Refused is { } why ? Task.FromException(why) : Task.CompletedTask;
     /// <summary>The Linux with this name does not start. Nobody knows it until somebody opens it.</summary>
     public string Breaks { get; set; } = "";
+    /// <summary>What a press on Open or on its files gets as an answer, although the list calls it ready still.</summary>
+    public Problem? Closed;
     private Task Starts(Target linux)
     {
+        if (Closed is not null) return Task.FromException(Closed);
         if (linux.Name != Breaks) return Task.CompletedTask;
         Breaks = "";
         Broken();
@@ -303,6 +306,11 @@ public sealed partial class SampleManager : IManager
         Running.Remove("Shop");
         return this;
     }
+
+    /// <summary>The automatic backup of Shop is being written, until <see cref="Saved"/>.</summary>
+    public SampleManager Saving() { Running.Remove("Shop"); return Shop(RowNow.Saving); }
+    public SampleManager Saved() { Shop(RowNow.Ready); Tell(); return this; }
+    private SampleManager Shop(RowNow now) { int at = all.FindIndex(row => row.Name == "Shop"); all[at] = all[at] with { Now = now }; return this; }
 
     /// <summary>The automatic backups of Ubuntu go to a USB drive F:, and it isn't connected.</summary>
     public SampleManager OnUsb()

@@ -38,6 +38,7 @@ internal static class Problems
             : problem.Code == Problem.NoSpace && !problem.Facts.ContainsKey("needed") ? "problem.no-space.full"
             : problem.Code == Problem.AccessRefused && problem.Facts.ContainsKey("own") ? "problem.access-refused.own"
             : problem.Code == Problem.AccessRefused && problem.Facts.GetValueOrDefault("folder") is not { Length: > 0 } ? "problem.access-refused.some"
+            : problem.Code == Problem.TargetBusy && problem.Facts.GetValueOrDefault("saves") is { Length: > 0 } ? "problem.target-busy.saves"
             : problem.Code == Problem.TargetBusy && problem.Facts.GetValueOrDefault("waits") is { Length: > 0 } ? "problem.target-busy.waits"
             : problem.Code == Problem.ServerRefused && problem.Facts.ContainsKey("busy") ? "problem.server-refused.busy"
             : problem.Code == Problem.WindowsFailed && problem.Facts.GetValueOrDefault("work") == "restart" ? "problem.windows-failed.restart"

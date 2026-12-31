@@ -63,18 +63,19 @@ public sealed partial class Manager : IManager, IDisposable
         var unready = engine.Unready();
         var backups = engine.Backups();
         var asks = engine.Questions(DateTime.Now);
+        var saves = engine.SavedNow();
         var drives = desk.Drives;
         var rows = new List<LinuxRow>();
         var works = Unfinished().Cast<EngineWork>().ToArray();
         // Another program is just making one. It comes to the list when it is ready.
         foreach (var one in list.Where(one => !unready.Contains(one.Linux.Id) && one.Linux.State != LinuxState.Installing))
-            rows.Add(Row(one, runs, backups, asks, drives) with { Work = works.FirstOrDefault(work => work.IsAbout(one.Linux.Id)) });
+            rows.Add(Row(one, runs, saves, backups, asks, drives) with { Work = works.FirstOrDefault(work => work.IsAbout(one.Linux.Id)) });
         foreach (var work in works.Where(work => work.Makes.Length > 0))
             rows.Add(new LinuxRow(new Linux(work.Making, work.Makes, work.Folder), RowNow.Making, "", 0, Work: work));
         return new Pc(rows, drives, await Propose(rows, drives, stop).ConfigureAwait(false), [.. works.Where(work => !work.HasAnswered && rows.All(row => row.Work != work))]);
     }, stop);
 
-    private LinuxRow Row(LinuxNow one, IReadOnlySet<Guid> runs, IReadOnlyList<SavedBackup> backups, IReadOnlyDictionary<Guid, BackupQuestion> asks, IReadOnlyList<PcDrive> drives)
+    private LinuxRow Row(LinuxNow one, IReadOnlySet<Guid> runs, IReadOnlySet<Guid> saves, IReadOnlyList<SavedBackup> backups, IReadOnlyDictionary<Guid, BackupQuestion> asks, IReadOnlyList<PcDrive> drives)
     {
         var linux = one.Linux;
         string owner = Engine.Owner(linux);
@@ -85,7 +86,7 @@ public sealed partial class Manager : IManager, IDisposable
         bool isOld = linux.Generation != 2;
         var cause = isOld ? new Problem(Problem.FirstGeneration, "", ("name", linux.Name)) : Broken(linux, runs.Contains(linux.Id));
         var now = owner.Length > 0 ? RowNow.BelongsToOther : !isOld && !one.IsThere ? found is null or { IsDeleted: true } ? RowNow.DiskMissing : RowNow.DiskMoved
-            : isOld ? RowNow.OldKind : cause is not null ? RowNow.Broken : runs.Contains(linux.Id) ? RowNow.Running : RowNow.Ready;
+            : isOld ? RowNow.OldKind : cause is not null ? RowNow.Broken : saves.Contains(linux.Id) ? RowNow.Saving : runs.Contains(linux.Id) ? RowNow.Running : RowNow.Ready;
         var last = backups.FirstOrDefault(backup => IsOf(backup, linux.Name) && !backup.IsDamaged);
         return new LinuxRow(linux, now, Called.Words(linux.System, linux.Release), one.Bytes, last is null ? null : Saved(last), PlanOf(linux.Id), one.Changed?.ToLocalTime(), owner, found,
             Asks: asks.GetValueOrDefault(linux.Id), Cause: now is RowNow.Broken or RowNow.OldKind ? cause : null, IsDriveAway: !one.IsThere && engine.Files.DriveOf(linux.Folder).Length == 0,
@@ -165,7 +166,7 @@ public sealed partial class Manager : IManager, IDisposable
     }
 
     /// <summary>Where the others of the person lie, when each has a folder with its own name there.</summary>
-    private static string? Beside(IReadOnlyList<LinuxRow> rows) => rows.Where(row => row.IsMine && row.Now is RowNow.Ready or RowNow.Running && Engine.Unnumbered(Path.GetFileName(row.Linux.Folder)).Equals(Engine.Unnumbered(row.Name), StringComparison.OrdinalIgnoreCase))
+    private static string? Beside(IReadOnlyList<LinuxRow> rows) => rows.Where(row => row.IsMine && row.Now is RowNow.Ready or RowNow.Running or RowNow.Saving && Engine.Unnumbered(Path.GetFileName(row.Linux.Folder)).Equals(Engine.Unnumbered(row.Name), StringComparison.OrdinalIgnoreCase))
         .GroupBy(row => Path.GetDirectoryName(row.Linux.Folder)!, StringComparer.OrdinalIgnoreCase).MaxBy(folder => folder.Count())?.Key;
 
     /// <summary>The drive of Windows, unless it is nearly full and another one has more room.</summary>
@@ -536,6 +537,8 @@ public sealed partial class Manager : IManager, IDisposable
         var looks = TimeSpan.FromSeconds(4);
         long hour = Environment.TickCount64;
         string before = "";
+        // They take minutes, and meanwhile the window looks on. Otherwise the list would say what was true before them.
+        var plans = Task.CompletedTask;
         using var timer = new PeriodicTimer(looks);
         try
         {
@@ -548,22 +551,23 @@ public sealed partial class Manager : IManager, IDisposable
                         if (before.Length > 0 && now != before) Tell();
                         before = now;
                     }).ConfigureAwait(false);
-                if (Environment.TickCount64 < hour && !looksAtPlans) continue;
+                if (!plans.IsCompleted || Environment.TickCount64 < hour && !looksAtPlans) continue;
                 looksAtPlans = false;
                 hour = Environment.TickCount64 + 3_600_000;
-                await Quietly(() => RunPlans(closing.Token)).ConfigureAwait(false);
+                plans = Quietly(() => RunPlans(closing.Token));
             }
             while (await timer.WaitForNextTickAsync(closing.Token).ConfigureAwait(false));
         }
         catch (OperationCanceledException) { }
     }
 
-    /// <summary>What another program can change: the list of Windows, what runs, and the drives.</summary>
+    /// <summary>What another program can change: the list of Windows, what runs, what is saved by itself, and the drives.</summary>
     private async Task<string> Outside()
     {
         var list = engine.Wsl.List();
         var runs = list.Count == 0 ? new HashSet<Guid>() : await engine.Wsl.Running(closing.Token).ConfigureAwait(false);
-        return string.Join('\n', [.. list.Select(linux => $"{linux.Id} {linux.Name} {linux.Folder} {linux.IsDefault} {linux.State} {runs.Contains(linux.Id)} {File.Exists(linux.Disk)}"), .. desk.Drives.Select(drive => drive.Name), "."]);
+        var saves = engine.SavedNow();
+        return string.Join('\n', [.. list.Select(linux => $"{linux.Id} {linux.Name} {linux.Folder} {linux.IsDefault} {linux.State} {runs.Contains(linux.Id)} {saves.Contains(linux.Id)} {File.Exists(linux.Disk)}"), .. desk.Drives.Select(drive => drive.Name), "."]);
     }
 
     private void Tell() => Changed?.Invoke();

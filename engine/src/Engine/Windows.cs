@@ -142,7 +142,7 @@ internal sealed class WslUpdate(Engine engine, Note note) : Job(engine, note)
             {
                 try { await Engine.Ask(one.Id, "", "true", [], stop).ConfigureAwait(false); }
                 // The files of WSL are not all in their places yet, so this says nothing about the repair. After the restart it goes on by itself, and then an error counts.
-                catch (Problem problem) when (Engine.IsBeforeRestart(this["restart"]) && problem.Code is Problem.LinuxFailed or Problem.NoAnswer or Problem.WindowsFailed or Problem.NoWsl)
+                catch (Problem problem) when (Engine.IsBeforeRestart(this["restart"]) && problem.Code is Problem.LinuxFailed or Problem.NoAnswer or Problem.WindowsFailed or Problem.NoWsl or Problem.TargetBusy)
                 {
                     throw new Problem(Problem.RestartNeeded, problem.Detail);
                 }

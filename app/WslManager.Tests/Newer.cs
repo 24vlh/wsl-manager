@@ -700,6 +700,26 @@ internal static class Newer
                 way.Press("Show why").Press("End it and start again");
                 way.Until(() => way.Manager.Done.Contains("repair Shop"), "Nothing was repaired: " + way.Done);
             }),
+            ("while its automatic backup is written a Linux is not called broken, it says why it can't be opened, and right after that it can", () =>
+            {
+                using var way = Begin(manager => manager.Saving());
+                Button? Opens() => Parts<System.Windows.Controls.ListBoxItem>(way.Window.Window).Where(row => Parts<TextBlock>(row).Any(text => text.Text == "Shop"))
+                    .SelectMany(Parts<Button>).FirstOrDefault(button => button.IsVisible && button.Content as string == "Open");
+                way.See("Being backed up").See("Opens again afterwards");
+                Check(Opens() is { IsEnabled: false }, "It can be opened.");
+                Check(!way.Says("doesn't start"), "It says that it doesn't start.");
+                way.Menu("Shop", "Backups and details").Title("Shop");
+                Check(way.Shell.Panel is { } panel && Parts<Button>(panel).Any(button => button.IsVisible && button.Content as string == "Open" && !button.IsEnabled), "The details open it.");
+                way.Manager.Saved();
+                way.Until(() => Opens() is { IsEnabled: true }, "It stays closed.");
+                Check(!way.Says("Being backed up"), "It is still called closed.");
+            }),
+            ("a press on Open that comes in the moment the backup begins says what is going on", () =>
+            {
+                using var way = Begin(manager => { manager.Running.Clear(); manager.Closed = new Problem(Problem.TargetBusy, "", ("name", "Shop"), ("waits", ""), ("saves", "1")); });
+                way.Menu("Shop", "Its files in Windows Explorer").See("The automatic backup of Shop is being written. Shop opens again when that is done.");
+                Check(!way.Says("doesn't start") && way.Manager.Done.Count == 0, "It says something else too, or opened: " + way.Done);
+            }),
             ("a Linux of the old kind is not called broken, and it does not silence the question about a backup", () =>
             {
                 using var way = Begin(manager => manager.Broken(new Problem(Problem.FirstGeneration)));

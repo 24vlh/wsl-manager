@@ -214,7 +214,22 @@ public sealed partial class Engine
     }
 
     /// <summary>What another job keeps. "waits" says that nobody works on it: it was cut off or failed, and the person continues it or leaves it first. A backup by itself goes on by itself.</summary>
-    internal Problem Busy(Job job) => new(Problem.TargetBusy, "", ("job", job.Note.Id), ("kind", job.Note.Kind), ("name", job.Note["name"]), ("waits", job.Note["due"].Length > 0 || IsHeld(job) ? "" : "yes"));
+    internal Problem Busy(Job job) => new(Problem.TargetBusy, "", ("job", job.Note.Id), ("kind", job.Note.Kind), ("name", job.Note["name"]), ("waits", job.Note["due"].Length > 0 || IsHeld(job) ? "" : "yes"), ("saves", IsSaving(job) ? "1" : ""));
+
+    /// <summary>Every Linux of which a backup by itself is being written now, by this program or by the one without a window. WSL starts none of them until the file is written. The check afterwards needs only the file.</summary>
+    public IReadOnlySet<Guid> SavedNow() => Unfinished().Where(IsSaving).Select(job => Guid.Parse(job.Note["id"])).ToHashSet();
+
+    /// <summary>It only looks whether the lock is there and never opens it. Whoever is about to begin would find it taken, and the backup would wait for the next hour.</summary>
+    private bool IsSaving(Job job)
+    {
+        if (job.Note["due"].Length == 0 || job.Note.State == JobState.GivingUp || job.Note.Facts.GetValueOrDefault("file.bytes", "").Length > 0) return false;
+        lock (gate) if (working.Contains(job.Note.Id)) return true;
+        return File.Exists(Path.Combine(NotesFolder, job.Note.Id + ".lock"));
+    }
+
+    /// <summary>WSL starts no Linux while it saves, moves or makes it. That says nothing about the Linux itself, and it ends by itself.</summary>
+    private Problem Locked(Guid id, Problem said) => Unfinished().FirstOrDefault(job => job.Note["id"] == id.ToString()) is { } job ? Busy(job)
+        : new Problem(Problem.TargetBusy, said.Detail, ("name", Wsl.List().FirstOrDefault(linux => linux.Id == id)?.Name ?? ""));
 
     /// <summary>This program or another one works on the job now.</summary>
     private bool IsHeld(Job job)
@@ -235,6 +250,7 @@ public sealed partial class Engine
         limit.CancelAfter(patience);
         try { return await Wsl.Say(id, user, script, values, limit.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new Problem(Problem.NoAnswer, "", ("seconds", patience.TotalSeconds.ToString("0"))); }
+        catch (Problem problem) when (problem.Facts.GetValueOrDefault("code", "").EndsWith("E_ILLEGAL_STATE_CHANGE", StringComparison.OrdinalIgnoreCase)) { throw Locked(id, problem); }
     }
 
     /// <summary>Only one program works on a job. The lock ends with the program, also when that crashes.</summary>

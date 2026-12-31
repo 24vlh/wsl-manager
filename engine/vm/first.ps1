@@ -24,7 +24,7 @@ if (!(Test-Path "$trial\App")) {
     # With full rights, after the restart: while a file is there it gives the permission without the question, or lets Windows protect the folder with the backups.
     Copy-Item "$here\allow.ps1" $trial
     $null = Register-ScheduledTask -TaskName 'Allow' -Force -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $trial\allow.ps1") -Trigger (New-ScheduledTaskTrigger -AtStartup) `
-        -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 6))
+        -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 2))
     # From the first start on Windows writes down which program writes which file. The number names this kind of entry in every language.
     $null = & auditpol.exe /set '/subcategory:{0CCE921D-69AE-11D9-BED3-505054503030}' /success:enable; $null = & wevtutil.exe sl Security /ms:536870912
     New-Item -ItemType File "$trial\Out\watch" | Out-Null; Start-ScheduledTask -TaskName 'Allow'

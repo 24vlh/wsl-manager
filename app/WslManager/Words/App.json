@@ -112,6 +112,8 @@
 
   "now.ready": { "en": "Ready", "ro": "Pregătit" },
   "now.running": { "en": "Running", "ro": "Rulează" },
+  "now.saving": { "en": "Being backed up", "ro": "Se salvează" },
+  "now.saving.why": { "en": "Opens again afterwards", "ro": "Se deschide din nou după aceea" },
   "now.missing": { "en": "Its disk isn't there", "ro": "Îi lipsește discul" },
   "now.missing.drive": { "en": "Drive {0} isn't connected", "ro": "Unitatea {0} nu este conectată" },
   "now.moved": { "en": "Its disk is on {0} now", "ro": "Discul lui este acum pe {0}" },
@@ -320,6 +322,7 @@
   "problem.copy-damaged": { "en": "The copy isn't the same as the original, so it wasn't used. The drive may be failing. Try another one.", "ro": "Copia nu este la fel cu originalul, așa că nu a fost folosită. Poate că unitatea se strică. Încearcă alta." },
   "problem.target-changed": { "en": "{0} isn't as you saw it. Something changed it meanwhile. Look at it again, then decide.", "ro": "{0} nu mai este cum l-ai văzut. Ceva l-a schimbat între timp. Privește-l din nou, apoi hotărăște." },
   "problem.target-busy.waits": { "en": "Earlier work on {0} isn't finished. Press Continue above the list of the page Linux first.", "ro": "O lucrare de mai devreme la {0} nu este terminată. Apasă întâi „Continuă” deasupra listei din pagina Linux." },
+  "problem.target-busy.saves": { "en": "The automatic backup of {0} is being written. {0} opens again when that is done.", "ro": "Se scrie copia automată pentru {0}. {0} se deschide din nou când este gata." },
   "problem.target-busy": { "en": "{0} is busy with something else. Wait until that is finished.", "ro": "{0} este ocupat cu altceva. Așteaptă până termină." },
   "problem.disk-missing": { "en": "The disk of {0} isn't there. Connect its drive, then try again.", "ro": "Lui {0} îi lipsește discul. Conectează unitatea lui, apoi încearcă din nou." },
   "problem.first-generation": { "en": "{0} is of the old kind, WSL 1. Windows has to convert it first.", "ro": "{0} este de felul vechi, WSL 1. Windows trebuie întâi să îl convertească." },

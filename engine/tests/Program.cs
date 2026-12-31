@@ -2456,6 +2456,99 @@ await Test("turned off, everything stays and counts as of the person", async () 
 
 (Manager Manager, Desk Desk) Window(World world, Engine engine, NextStart next) { var desk = new Desk(world); return (new Manager(engine, desk, new Tasks(), next, "/Apps/WSL Manager.exe") { Glance = TimeSpan.FromSeconds(30) }, desk); }
 
+await Test("the window: while an automatic backup is written its Linux is closed and never called broken, and it opens as soon as the file is there", async () =>
+{
+    using var world = await PcWithPlan(1);
+    var engine = world.Reopen();
+    var (window, desk) = Window(world, engine, new NextStart());
+    var (other, _) = Window(world, world.Reopen(), new NextStart());
+    var linux = Target.Of(world.Named("CentOS9"));
+    async Task<RowNow> Now(Manager one) => (await one.Look(default)).Linux.Single(row => row.Linux.Id == linux.Id).Now;
+    var said = new List<string>();
+    world.Meanwhile = where =>
+    {
+        if (said.Count > 0 || !where.StartsWith("while saving")) return;
+        said.Add("");
+        foreach (var one in new[] { window, other })
+        {
+            var refused = Refused(() => one.Open(linux)).GetAwaiter().GetResult();
+            said.Add($"{refused.Code} {refused.Facts.GetValueOrDefault("name")} {refused.Facts.GetValueOrDefault("saves")} {Now(one).GetAwaiter().GetResult()}");
+        }
+        said.Add(engine.SavedNow().SetEquals([linux.Id]) ? "saved" : "nothing");
+        // Its health is unknown now, and the list keeps saying what is true.
+        var starts = window.CheckHealth(linux, _ => { }, _ => { }, default).GetAwaiter().GetResult().Of("starts");
+        said.Add($"{starts?.IsGood?.ToString() ?? "unknown"} {starts?.ProblemCode} {Now(window).GetAwaiter().GetResult()}");
+    };
+    // Written, and the check still reads the file: from here on it opens.
+    bool isRead = false;
+    var plans = Task.Run(() => engine.RunPlans(sunday.AddHours(9)));
+    while (!plans.IsCompleted)
+    {
+        if (!isRead && engine.Unfinished().Any(job => job.Note.Facts.GetValueOrDefault("file.bytes", "").Length > 0)) { isRead = true; Check(engine.SavedNow().Count == 0, "It is called closed although the file is written."); }
+        await Task.Delay(1);
+    }
+    await plans;
+    world.Meanwhile = null;
+    Check(said is ["", "target-busy CentOS9 1 Saving", "target-busy CentOS9 1 Saving", "saved", "unknown target-busy Saving"], string.Join(" | ", said));
+    Check(desk.Opened.Count == 0 && engine.SavedNow().Count == 0 && await Now(window) is RowNow.Ready or RowNow.Running && await Now(other) is RowNow.Ready or RowNow.Running, "Afterwards the list says " + await Now(window) + ", " + await Now(other));
+    await window.Open(linux);
+    Check(desk.Opened.Count == 1, "It can't be opened afterwards.");
+});
+
+await Test("an automatic backup that was cut off while it was written keeps no Linux closed", async () =>
+{
+    using var world = await PcWithPlan(1);
+    var engine = world.Reopen();
+    var linux = Target.Of(world.Named("CentOS9"));
+    using var stop = new CancellationTokenSource();
+    world.Meanwhile = where => { if (where.StartsWith("while saving")) stop.Cancel(); };
+    try { await engine.RunPlans(sunday.AddHours(9), stop: stop.Token); } catch (OperationCanceledException) { }
+    world.Meanwhile = null;
+    Check(engine.Unfinished().Any(job => job.Note["due"].Length > 0), "It was not cut off.");
+    Check(engine.SavedNow().Count == 0, "It counts as being written: " + string.Join(", ", Directory.GetFiles(world.In("Data"), "*.lock", SearchOption.AllDirectories)));
+    await engine.Home(linux);
+    var (window, _) = Window(world, world.Reopen(), new NextStart());
+    Check((await window.Look(default)).Linux.Single(row => row.Linux.Id == linux.Id).Now is RowNow.Ready or RowNow.Running, "The list calls it closed.");
+});
+
+await Test("the window: another program saves a Linux, and that is no fault of the Linux", async () =>
+{
+    using var world = await PcWithPlan(0);
+    var engine = world.Reopen();
+    var (window, _) = Window(world, engine, new NextStart());
+    var linux = Target.Of(world.Named("CentOS9"));
+    Problem? refused = null; RowNow? now = null; Finding? starts = null;
+    world.Meanwhile = where =>
+    {
+        if (refused is not null || !where.StartsWith("while saving")) return;
+        refused = Refused(() => window.Open(linux)).GetAwaiter().GetResult();
+        starts = window.CheckHealth(linux, _ => { }, _ => { }, default).GetAwaiter().GetResult().Of("starts");
+        now = window.Look(default).GetAwaiter().GetResult().Linux.Single(row => row.Linux.Id == linux.Id).Now;
+    };
+    await world.Export("CentOS9", Stream.Null, default);
+    world.Meanwhile = null;
+    Check(refused is { Code: Problem.TargetBusy } && refused.Facts["name"] == "CentOS9" && !refused.Facts.ContainsKey("saves") && now is RowNow.Ready, $"{refused} {now}");
+    Check(starts is { IsGood: null, ProblemCode: Problem.TargetBusy }, "Its health: " + starts);
+    await window.Open(linux);
+});
+
+await Test("the window looks on while an automatic backup is made", async () =>
+{
+    using var world = await PcWithPlan(1);
+    var engine = world.Reopen();
+    var (window, _) = Window(world, engine, new NextStart());
+    using var end = window;
+    var id = world.Named("CentOS9").Id;
+    using var seen = new ManualResetEventSlim();
+    window.Changed += () => { if (window.Look(default).GetAwaiter().GetResult().Linux.Single(row => row.Linux.Id == id).Now == RowNow.Saving) seen.Set(); };
+    bool isSaved = false, wasSeen = false;
+    world.Meanwhile = where => { if (!isSaved && where.StartsWith("while saving")) { isSaved = true; wasSeen = seen.Wait(TimeSpan.FromSeconds(30)); } };
+    window.Watch(() => true);
+    for (int tries = 0; tries < 400 && !(isSaved && engine.Unfinished().Count == 0); tries++) await Task.Delay(100);
+    world.Meanwhile = null;
+    Check(isSaved && wasSeen, isSaved ? "The list said nothing while the backup was written." : "No backup was made.");
+});
+
 await Test("the window: a No to the question of Windows changes nothing, and the next try asks again", async () =>
 {
     using var world = new World { SaysNo = true };
