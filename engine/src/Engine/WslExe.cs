@@ -159,6 +159,20 @@ public sealed partial class WslExe : IWsl
     }
 
     public async Task Stop(string name, CancellationToken stop) => Good(await Quick(["--terminate", name], stop).ConfigureAwait(false));
+
+    /// <summary>A command that waits in Linux. It is the only one that is not in the group, because it has to outlive this program. Its word at the end is how uses.sh knows it.</summary>
+    public async Task Hold(Guid id, CancellationToken stop)
+    {
+        var how = new ProcessStartInfo(program) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System) };
+        foreach (string argument in (string[])["--distribution-id", id.ToString("B"), "--cd", "/", "--exec", "/bin/sh", "-c", "while sleep 86400; do :; done", "wsl-manager-stays"]) how.ArgumentList.Add(argument);
+        how.Environment.Remove("WSLENV");
+        using var process = Process.Start(how) ?? throw new Problem(Problem.NoWsl);
+        // One that can't wait there ends at once.
+        try { await process.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(1), stop).ConfigureAwait(false); }
+        catch (TimeoutException) { Log?.Invoke($"wsl.exe holds {id:B}"); return; }
+        throw new Problem(Problem.WindowsFailed, "It does not stay open", ("code", "wsl.exe " + process.ExitCode.ToString(CultureInfo.InvariantCulture)));
+    }
+
     public async Task ShutDown(CancellationToken stop) => Good(await Quick(["--shutdown"], stop).ConfigureAwait(false));
     public async Task Unregister(string name, CancellationToken stop) => Good(await Run(["--unregister", name], stop).ConfigureAwait(false));
     public async Task MakeDefault(string name, CancellationToken stop) => Good(await Quick(["--set-default", name], stop).ConfigureAwait(false));

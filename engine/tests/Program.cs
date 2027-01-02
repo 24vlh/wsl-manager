@@ -453,6 +453,35 @@ await Test("a backup names the folders on other disks that it does not hold", as
     Check((await engine.Uses(Centos(world))) is { Runs: false, Disks: [{ Folder: "/projects" }] } && world.Starts.Count == 0, "It is not remembered.");
 });
 string Runs(params (int Pid, string Name)[] programs) => "me\t9999\nboot\t1800000000\n" + string.Concat(programs.Select(one => $"stat\t{one.Pid} ({one.Name}) S 1 {one.Pid} {one.Pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {one.Pid * 100} 0 0\ngroup\t{one.Pid}\t/non-systemd\ncall\t{one.Pid}\t{one.Name}\nin\t{one.Pid}\talex\t/projects/shop\n")) + "ready\n";
+// The command that holds a Linux open, with the program in which it waits.
+string Stays(int pid) => $"stat\t{pid} (sh) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {pid * 100} 0 0\ngroup\t{pid}\t/non-systemd\ncall\t{pid}\t/bin/sh\ninline\t{pid}\nstays\t{pid}\nstat\t{pid + 1} (sleep) S {pid} {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {pid * 100} 0 0\ngroup\t{pid + 1}\t/non-systemd\ncall\t{pid + 1}\tsleep\n";
+await Test("a Linux that was started without a window stays open once, and is not in use for that", async () =>
+{
+    using var world = await Pc();
+    var engine = world.Reopen();
+    var mine = world.Named("CentOS9");
+    world.End(mine);
+    world.UsesTool = _ => world.Holds.Count > 0 ? Stays(50) + Runs() : Runs();
+    await engine.Start(Centos(world));
+    await engine.Start(Centos(world));
+    Check(world.Holds.SequenceEqual([mine.Id]) && world.IsRunning(mine), $"Held {world.Holds.Count} times.");
+    Check(await engine.Uses(Centos(world)) is { IsHeld: true, IsFree: true }, "It counts as used.");
+    world.UsesTool = _ => Stays(50) + Runs((40, "node"));
+    Check(await engine.Uses(Centos(world)) is { IsHeld: true, Programs: [{ Name: "node" }] }, "What else runs in it is not seen.");
+});
+foreach (bool isHeld in (bool[])[true, false])
+    await Test(isHeld ? "a Linux that stays open does so again after its backup" : "a Linux that nobody holds open is not held after its backup", async () =>
+    {
+        using var world = await Pc();
+        var engine = world.Reopen();
+        var mine = world.Named("CentOS9");
+        world.UsesTool = linux => world.Open.Contains(linux.Id) ? Stays(50) + Runs() : Runs();
+        if (isHeld) await engine.Start(Centos(world)); else world.Start(mine);
+        var job = engine.Backup(Centos(world), world.In("Backups"), "", null);
+        await engine.Run(job);
+        Check(job.Note.State == JobState.Done, $"{job.Note.State} {job.Note.ProblemCode} {job.Note.ProblemDetail}");
+        Check(world.Holds.Count == (isHeld ? 2 : 0) && world.Open.Contains(mine.Id) == isHeld, $"Held {world.Holds.Count} times.");
+    });
 var closing = new (string Name, Func<World, Engine, LinuxUse?, Job> Start)[]
 {
     ("backup", (w, e, seen) => e.Backup(Centos(w), w.In("Backups"), "", seen)),

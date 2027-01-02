@@ -72,6 +72,7 @@ internal sealed class Boxes(string home, bool isOnline = false) : IWsl
     }
     public Task Export(string name, Stream files, CancellationToken stop) => Good(["export", Box(Named(name).Id)], output: files, stop: stop);
     public Task ShutDown(CancellationToken stop) => throw new NotSupportedException();
+    public Task Hold(Guid id, CancellationToken stop) => throw new NotSupportedException();
     public Task Stop(string name, CancellationToken stop) { lock (gate) running.Remove(Named(name).Id); return Task.CompletedTask; }
     public async Task Unregister(string name, CancellationToken stop)
     {

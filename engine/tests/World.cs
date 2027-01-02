@@ -357,7 +357,12 @@ internal sealed class World : IWsl, IDisposable
         finally { busy.Remove(linux.Id); }
         At("after saving " + name);
     }
-    public Task Stop(string name, CancellationToken stop) { At("before stopping " + name); if (going.ContainsKey(Named(name).Id)) throw new Problem(Problem.TargetChanged, "There is no distribution with the supplied name."); running.Remove(Named(name).Id); Stuck.Remove(Named(name).Id); At("after stopping " + name); return Task.CompletedTask; }
+    public Task Stop(string name, CancellationToken stop) { At("before stopping " + name); if (going.ContainsKey(Named(name).Id)) throw new Problem(Problem.TargetChanged, "There is no distribution with the supplied name."); running.Remove(Named(name).Id); Open.Remove(Named(name).Id); Stuck.Remove(Named(name).Id); At("after stopping " + name); return Task.CompletedTask; }
+    /// <summary>Which Linux stays open without a window, each time somebody asked for it.</summary>
+    public readonly List<Guid> Holds = [];
+    /// <summary>Those that stay open now.</summary>
+    public readonly HashSet<Guid> Open = [];
+    public Task Hold(Guid id, CancellationToken stop) { Holds.Add(id); Open.Add(id); Start(All.Single(linux => linux.Id == id)); return Task.CompletedTask; }
     public int ShutDowns;
     /// <summary>What an update of WSL brings.</summary>
     public Version Offered = Images.LeastWsl;

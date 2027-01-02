@@ -29,6 +29,8 @@ public interface IWsl
     Task Export(string name, Stream files, CancellationToken stop);
 
     Task Stop(string name, CancellationToken stop);
+    /// <summary>Keep it running until somebody stops it, also after this program has ended. Without a window WSL ends a Linux that nobody uses after a few seconds.</summary>
+    Task Hold(Guid id, CancellationToken stop);
     /// <summary>End every Linux and the machine in which they run.</summary>
     Task ShutDown(CancellationToken stop);
     /// <summary>Remove the entry and its disk for good.</summary>

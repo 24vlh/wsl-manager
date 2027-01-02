@@ -303,7 +303,7 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
     /// Stop it, unless something runs in it that the person has not seen. What was started since the yes is new, so the job asks again and leaves everything running.
     /// Without a yes nobody was asked, for example for a backup by itself. Then an open window is enough to wait.
     /// </summary>
-    protected Task Close(Linux now, CancellationToken stop) => Engine.Close(now, this["asked"] == "1" ? this["yes"] : null, stop);
+    protected Task<LinuxUse?> Close(Linux now, CancellationToken stop) => Engine.Close(now, this["asked"] == "1" ? this["yes"] : null, stop);
 
     // ---- Have the disk of a stopped Linux alone
 
@@ -392,7 +392,7 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
         room(now);
         // One in which no program can start is not worth starting again.
         if (this["ran"].Length == 0) Learn("ran", this["yes"] == LinuxUse.Anything || await IsStopped(now.Id, stop).ConfigureAwait(false) ? "0" : "1");
-        await Close(now, stop).ConfigureAwait(false);
+        if (await Close(now, stop).ConfigureAwait(false) is { IsHeld: true }) Learn("held", "1");
         Learn("closed", "1");
     }, _ => Task.FromResult(this["closed"] == "1"));
 
@@ -570,7 +570,10 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
 
     protected async Task StartAgain(CancellationToken stop)
     {
-        if (this["ran"] == "1" && Wsl.List().Any(linux => linux.Id == Old.Id && linux.State == LinuxState.Ready && Engine.SameFolder(linux.Folder, Old.Folder)) && IsHere(Old.Folder)) await Engine.Ask(Old.Id, "", "true", [], stop).ConfigureAwait(false);
+        if (this["ran"] != "1" || Wsl.List().FirstOrDefault(linux => linux.Id == Old.Id && linux.State == LinuxState.Ready && Engine.SameFolder(linux.Folder, Old.Folder)) is not { } now || !IsHere(Old.Folder)) return;
+        await Engine.Ask(Old.Id, "", "true", [], stop).ConfigureAwait(false);
+        // One that the person had started stays open again, and doesn't end by itself a moment later.
+        if (this["held"] == "1") await Engine.Hold(now, stop).ConfigureAwait(false);
     }
 
     /// <summary>An empty folder of this app, for an entry of the list that has to lead nowhere.</summary>

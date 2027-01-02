@@ -15,6 +15,7 @@ grep -sHaz '' /proc/[0-9]*/cmdline | tr '\n\t\000' '  \n' | awk '
       reads = program ~ /^(node|deno|bun|python[0-9.]*|perl|ruby|php|java|dotnet|lua|Rscript|bash|sh|dash|zsh|fish|ksh)$/
       print "call\t" pid "\t" substr(first, 1, 200); next
     }
+    if (word == "wsl-manager-stays") print "stays\t" pid
     if (!reads || ends) next
     if (word ~ /^-[a-z]*[ce]$/ || word ~ /^--?(eval|print|command)/) {ends = 1; print "inline\t" pid; next}
     if (word ~ /^-/) next

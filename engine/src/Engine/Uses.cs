@@ -24,6 +24,8 @@ public sealed record LinuxUse(bool Runs, IReadOnlyList<RunningProgram> Programs,
     /// <summary>Why it says nothing. Where nobody can be asked, this is the answer.</summary>
     public Problem? Silent { get; private init; }
     public bool IsKnown => Silent is null;
+    /// <summary>The person started it here, and it stays open without a window. That alone is no use of it: a backup may stop it and then starts it again.</summary>
+    public bool IsHeld { get; init; }
     /// <summary>Nobody notices when it is stopped now.</summary>
     public bool IsFree => IsKnown && Programs.Count == 0 && Terminals == 0;
     /// <summary>The yes of the person to exactly these programs. When nobody could name them it counts for whatever runs.</summary>
@@ -60,11 +62,13 @@ public sealed partial class Engine
     /// Stop a Linux, unless something runs in it to which the person has not said yes.
     /// </summary>
     /// <param name="yes">See <see cref="LinuxUse.Yes"/>. Null when nobody was asked, and then an open window is enough to leave it alone.</param>
-    internal async Task Close(Linux now, string? yes, CancellationToken stop)
+    /// <returns>What ran in it, when that was looked at.</returns>
+    internal async Task<LinuxUse?> Close(Linux now, string? yes, CancellationToken stop)
     {
+        LinuxUse? use = null;
         if (yes != LinuxUse.Anything && (await Wsl.Running(stop).ConfigureAwait(false)).Contains(now.Id))
         {
-            var use = await UseOf(now, stop).ConfigureAwait(false);
+            use = await UseOf(now, stop).ConfigureAwait(false);
             if (use.Silent is { } why && yes is null) throw why;
             string[] known = (yes ?? "").Split(' ');
             var fresh = use.Programs.Where(program => program.Keys.Except(known).Any()).ToList();
@@ -72,10 +76,21 @@ public sealed partial class Engine
                 throw new Problem(Problem.InUse, "", ("name", now.Name), ("programs", string.Join("\n", fresh.Select(program => program.Name))), ("terminals", use.Terminals.ToString()));
         }
         await Wsl.Stop(now.Name, stop).ConfigureAwait(false);
+        return use;
     }
 
     /// <summary>Stop a Linux now. What was started since the person saw what runs keeps it open.</summary>
     public Task Stop(Target target, LinuxUse seen, CancellationToken stop = default) => Close(Known(target), seen.Yes, stop);
+
+    /// <summary>Start it without a window. It runs until somebody stops it.</summary>
+    public async Task Start(Target target, CancellationToken stop = default)
+    {
+        await Home(target, stop).ConfigureAwait(false);
+        await Hold(Known(target), stop).ConfigureAwait(false);
+    }
+
+    /// <summary>One is enough, also when it is pressed twice.</summary>
+    internal async Task Hold(Linux linux, CancellationToken stop) { if (!(await UseOf(linux, stop).ConfigureAwait(false)).IsHeld) await Wsl.Hold(linux.Id, stop).ConfigureAwait(false); }
 
     /// <summary>The one that opens when somebody names none.</summary>
     public Task MakeDefault(Target target, CancellationToken stop = default) => Wsl.MakeDefault(Known(target).Name, stop);
@@ -164,9 +179,12 @@ internal static partial class Use
         int me = All("me", 2).Select(line => Number(line[1])).FirstOrDefault();
         bool IsAsking(Process process) => process.Pid == me || Above(process).Any(one => one.Pid == me);
         static bool IsWsl(Process process) => process.Command.StartsWith("Relay(", StringComparison.Ordinal) || process.Command.StartsWith("init-systemd", StringComparison.Ordinal) || process.Command is "init" or "init-watcher" or "plan9" or "SessionLeader" || process.Pid == 1;
+        // What keeps a Linux open that was started here. Nobody has to hear about it.
+        var stays = All("stays", 2).Select(line => Number(line[1])).ToHashSet();
+        bool IsStay(Process process) => stays.Contains(process.Pid) || Above(process).Any(one => stays.Contains(one.Pid));
         // A service has its name from systemd. Everything that was started in a window, or by hand, belongs to none.
         static string Service(Process process) => ServiceName().Match(process.Group) is { Success: true } name ? name.Groups[1].Value : "";
-        bool IsOfPerson(Process process) => !IsWsl(process) && !IsAsking(process) && !Helpers.Contains(process.Name) && !Helpers.Contains(process.Command) && Service(process).Length == 0 && !process.Group.EndsWith("/init.scope", StringComparison.Ordinal)
+        bool IsOfPerson(Process process) => !IsWsl(process) && !IsAsking(process) && !IsStay(process) && !Helpers.Contains(process.Name) && !Helpers.Contains(process.Command) && Service(process).Length == 0 && !process.Group.EndsWith("/init.scope", StringComparison.Ordinal)
             // Without systemd all are in one group. Then what came through a window counts, and what waits for connections.
             && (process.Group is not ("" or "/") || process.Ports.Count > 0 || Above(process).Any(one => one.Command.StartsWith("Relay(", StringComparison.Ordinal)));
         bool Carries(Process process) => Carriers.Contains(process.Command) || process.Command.StartsWith("tmux", StringComparison.Ordinal) || Shells.Contains(process.Name) && process.Script.Length == 0 && (!process.IsInline || children[process.Pid].Any());
@@ -181,7 +199,7 @@ internal static partial class Use
             .Select(same => new RunningProgram(same.Key.Name, same.Key.Folder, same.Key.Login, same.Min(one => Since(one.Process)), same.Count(), [.. same.SelectMany(one => one.Ports).Distinct().Order()], [.. same.Select(one => Key(one.Process))]))
             .Concat(all.Values.Where(process => Service(process).Length > 0 && !Quiet.Contains(Service(process))).GroupBy(Service).Where(unit => unit.Any(process => process.Ports.Count > 0))
                 .Select(unit => new RunningProgram(unit.Key, "", "", unit.Min(Since), 1, [.. unit.SelectMany(process => process.Ports).Distinct().Order()], [Key(unit.MinBy(process => (process.Start, process.Pid))!)])));
-        return new LinuxUse(true, [.. programs.OrderBy(program => program.Since)], terminals, Disks(lines));
+        return new LinuxUse(true, [.. programs.OrderBy(program => program.Since)], terminals, Disks(lines)) { IsHeld = stays.Overlaps(all.Keys) };
 
         IEnumerable<int> PortsOf(Process process) => process.Ports.Concat(children[process.Pid].SelectMany(PortsOf));
     }
