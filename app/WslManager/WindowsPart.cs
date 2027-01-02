@@ -130,9 +130,12 @@ internal sealed class AddPanel : AskedPanel
             form.Check(place.NameField, place.Wrong);
             var copy = form.Submit(Lang.Say(one.IsDisk ? "add.copy" : "add.backup"), () => add(one, place.Name, true, place.Folder), "restore");
             var here = form.Submit(Lang.Say("add.here"), () => add(one, place.Name, false, ""), "connection");
-            return new Stack(States.Trust(one), Words.Small(one.Account.Length > 0 ? Lang.Say("add.account.why", one.Account) : Lang.Say(one.IsDisk ? "add.disk.why" : "add.backup.why")), form,
-                // It may be in use there, so it is only read. The engine refuses the other way too.
-                one.Account.Length > 0 ? new Cluster(copy.Button(first)) : one.IsDisk ? new Cluster(here.Button(first), copy.Button(Look.Quiet)) : new Cluster(copy.Button(first)));
+            // What a copy or a restore will do stands in a box of its own, and its place and its button belong to it.
+            var box = new PanelLine("restore", Lang.Say(one.IsDisk ? "add.copy.title" : "add.backup.title"), one.Account.Length > 0 ? Lang.Say("add.account.why", one.Account) : Lang.Say(one.IsDisk ? "add.copy.why" : "add.backup.why", Lang.Size(one.Bytes))) { IsBoxed = true };
+            // It may be in use there, so it is only read. The engine refuses the other way too.
+            return one.IsDisk && one.Account.Length == 0
+                ? new Stack(States.Trust(one), Words.Body(Lang.Say("add.here.why")), new Cluster(here.Button(first)), box, form, new Cluster(copy.Button(Look.Usual)))
+                : new Stack(States.Trust(one), box, form, new Cluster(copy.Button(first)));
         }
 
         List<UIElement> lines = [];
@@ -141,7 +144,7 @@ internal sealed class AddPanel : AskedPanel
         var others = all.Where(one => one.File != chosen?.File).ToArray();
         if (others.Length > 0 || chosen is null) lines.Add(Words.Body(Lang.Say(others.Length == 0 ? "add.nothing" : "add.lead")));
         lines.AddRange(others.Select(one => one.Problem.Length > 0 ? (UIElement)States.Unusable(one)
-            : new LineDisclosure(one.IsDisk ? "physicalDrive" : "backup", one.Name, States.About(one), new Stack(Words.Small(one.File), Ways(one, Look.Usual)))));
+            : new LineDisclosure(one.IsDisk ? "physicalDrive" : "backup", one.Name, States.About(one), Ways(one, Look.Usual))));
         lines.Add(States.Leads("file", Lang.Say("add.choose"), Lang.Say("add.choose.why"), choose));
         lines.Add(States.Leads("search", Lang.Say("add.lost"), Lang.Say("add.lost.why"), lost));
         Body = new Stack([.. lines]);

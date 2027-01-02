@@ -45,11 +45,19 @@ public sealed partial class Manager
         ["gh"] = "GitHub CLI", ["codex"] = "Codex CLI", ["claude"] = "Claude CLI", ["sandbox"] = "Bubblewrap", ["cairo"] = "Cairo", ["prompt"] = "prompt", ["guard"] = "guard"
     };
     internal static string NameOf(string tool) => ToolNames[tool];
-    private static Tool Named(LinuxTool tool) => new(tool.Id, $"{ToolNames[tool.Id]} {tool.Version}".TrimEnd(), tool.Bytes, tool.IsThere, [.. tool.Brings.Select(NameOf)]);
+    private IReadOnlyList<Tool> Named(Target linux, IReadOnlyList<LinuxTool> tools)
+    {
+        var coming = works.Values.Where(work => work.IsRunning && work.IsAbout(linux.Id)).SelectMany(work => work.Tools).ToHashSet();
+        return [.. tools.Select(tool => new Tool(tool.Id, tool.IsThere ? $"{NameOf(tool.Id)} {tool.Version}".TrimEnd() : NameOf(tool.Id), tool.Bytes, tool.IsThere, [.. tool.Brings.Select(NameOf)],
+            tool.IsThere ? null : tool.Versions.Count > 0 ? tool.Versions : tool.Version.Length > 0 ? [new(tool.Version, tool.Version)] : null, !tool.IsThere && coming.Contains(tool.Id)))];
+    }
 
-    public Task<IReadOnlyList<Tool>> Tools(Target linux, CancellationToken stop) => Of<IReadOnlyList<Tool>>(linux, async () => [.. (await engine.Tools(linux, stop).ConfigureAwait(false)).Select(Named)], stop);
-    public Task<IReadOnlyList<Tool>> MoreTools(Target linux, CancellationToken stop) => Of<IReadOnlyList<Tool>>(linux, async () => [.. (await engine.MoreTools(linux, stop).ConfigureAwait(false)).Select(Named)], stop);
-    public IWork AddTools(Target linux, IReadOnlyList<Tool> tools) => Work(engine.AddTools(linux, [.. tools.Select(tool => tool.Id)]));
+    /// <summary>Who takes the newest gets each newer one later, too. Another choice is kept. A line of Node.js is always kept, because its source is one of that line alone.</summary>
+    private static Dictionary<string, string> Kept(IReadOnlyList<Tool> tools) => tools.Where(tool => tool.Chosen.Length > 0 && (tool.Id == "node" || tool.Chosen != tool.Versions?[0].Id)).ToDictionary(tool => tool.Id, tool => tool.Chosen);
+
+    public Task<IReadOnlyList<Tool>> Tools(Target linux, CancellationToken stop) => Of<IReadOnlyList<Tool>>(linux, async () => Named(linux, await engine.Tools(linux, stop).ConfigureAwait(false)), stop);
+    public Task<IReadOnlyList<Tool>> MoreTools(Target linux, CancellationToken stop) => Of<IReadOnlyList<Tool>>(linux, async () => Named(linux, await engine.MoreTools(linux, stop).ConfigureAwait(false)), stop);
+    public IWork AddTools(Target linux, IReadOnlyList<Tool> tools) => Work(engine.AddTools(linux, [.. tools.Select(tool => tool.Id)], Kept(tools)));
     public IWork UpdateTools(Target linux, IReadOnlyList<Tool> tools) => Work(engine.UpdateTools(linux, [.. tools.Select(tool => tool.Id)]));
     public Task TurnOff(Target linux, string setting) => Of(linux, async () => { await engine.TurnOff(linux, setting, closing.Token).ConfigureAwait(false); return true; }, closing.Token);
 

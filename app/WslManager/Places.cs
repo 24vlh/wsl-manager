@@ -52,7 +52,7 @@ internal sealed partial class Place
     {
         string root = States.Drive(folder.Text);
         var drive = pc.Drives.FirstOrDefault(drive => drive.Name.Equals(root, StringComparison.OrdinalIgnoreCase));
-        return drive is null ? $"{name.Text}, {folder.Text}" : Lang.Say("new.place.words", name.Text, drive.Name, Lang.Size(drive.Free));
+        return drive is null ? Folder : Lang.Say("new.place.words", Folder, drive.Name, Lang.Size(drive.Free));
     }
 }
 

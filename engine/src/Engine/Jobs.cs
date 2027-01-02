@@ -137,10 +137,10 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
 
     // ---- A new system from its publisher
 
-    protected Step Download(Distro system) => new("download", async stop =>
+    protected Step Download(Distro system, string version = "") => new("download", async stop =>
     {
         Engine.Images.Clean();
-        var image = await Engine.Images.Get(this, system, Learn, (done, total) => Report("download", done, total), stop).ConfigureAwait(false);
+        var image = await Engine.Images.Get(this, system, version, Learn, (done, total) => Report("download", done, total), stop).ConfigureAwait(false);
         Learn("image", image);
     }, _ => Task.FromResult(this["image"].Length > 0 && File.Exists(this["image"])), () => File.Exists(this["image"]));
 
@@ -718,7 +718,7 @@ internal sealed class Install(Engine engine, Note note) : LinuxJob(engine, note)
         return
         [
             HaveWsl(() => Files.Need(folder, 3L << 30)),
-            Download(system),
+            Download(system, this["version"]),
             Create("create", name, folder, () => new Description(name, user, system.ToString(), this["release"], Note.Begun, Note.Id), (made, stop) => Wsl.Create(name, folder, this["image"], made, stop)),
             Prepare(user, this["right"]),
             Try("try", () => user),

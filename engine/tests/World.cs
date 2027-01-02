@@ -103,7 +103,7 @@ internal sealed class World : IWsl, IDisposable
     {
         (Moments, CutAt, IsDead) = (0, cutAt, false);
         Where.Clear();
-        return new Engine(In(DataFolder), this, new Files(At) { Room = _ => Room, SameDrive = (_, _) => IsOneDrive, DiskId = Identity, AccountOf = file => Account(file), DriveId = Drive, MadeAt = path => File.GetCreationTimeUtc(path).AddSeconds(strangers.Contains(path) ? 60 : 0), Drives = () => Directory.EnumerateDirectories(Root) }, new HttpClient(new Net(this))) { Patience = TimeSpan.FromMilliseconds(5), LinuxPatience = LinuxPatience, ToolFiles = _ => ToolFiles, Uptime = () => (long)(DateTime.UtcNow - Booted).TotalMilliseconds };
+        return new Engine(In(DataFolder), this, new Files(At) { Room = _ => Room, SameDrive = (_, _) => IsOneDrive, DiskId = Identity, AccountOf = file => Account(file), DriveId = Drive, MadeAt = path => File.GetCreationTimeUtc(path).AddSeconds(strangers.Contains(path) ? 60 : 0), Drives = () => Directory.EnumerateDirectories(Root) }, new HttpClient(new Net(this))) { Patience = TimeSpan.FromMilliseconds(5), LinuxPatience = LinuxPatience, ToolFiles = system => system == Distro.CentOS ? ToolFiles : new Dictionary<string, byte[]>(ToolFiles) { ["system.sh"] = Encoding.UTF8.GetBytes($"SYSTEM_NAME='{system}'\nSYSTEM_ID={system}\n") }, Uptime = () => (long)(DateTime.UtcNow - Booted).TotalMilliseconds };
     }
 
     public string In(string path) => Path.Combine(Root, path);
@@ -578,6 +578,10 @@ internal sealed class World : IWsl, IDisposable
     public Func<Linux, string> SystemId = _ => "centos:10\nCentOS Stream 10 (Coughlan)";
     public IReadOnlyDictionary<string, byte[]> ToolFiles = new Dictionary<string, byte[]> { ["bootstrap-wsl.sh"] = "echo it"u8.ToArray(), ["system.sh"] = "SYSTEM_NAME='CentOS Stream 10'\nSYSTEM_ID=centos:10\n"u8.ToArray() };
     public int ToolsEnd;
+    /// <summary>In place of the note of hold.sh: the versions that are kept in each Linux. What is added takes them.</summary>
+    public readonly Dictionary<Guid, SortedDictionary<string, string>> Lines = [];
+    /// <summary>A tool that is added in this version, whatever was ordered.</summary>
+    public string Added = "";
 
     /// <summary>Linux systems with old programs: how many are still to download and to put in.</summary>
     public readonly Dictionary<Guid, (int Load, int Install)> Outdated = [];
@@ -677,7 +681,7 @@ internal sealed class World : IWsl, IDisposable
         const string start = "--access=";
         if (words.FirstOrDefault(word => word.StartsWith("--remove=")) is { } off) { At("before turning off"); foreach (string name in off[9..].Split(',')) there.Remove(name); return "ended 0\n"; }
         if (words.FirstOrDefault(word => word.StartsWith("--have=")) is { } some)
-            return string.Concat(some[7..].Split(',').Select(name => there.Contains(name) ? Event(name, "there", message: "1.2") : Event(name, "missing", 3_000_000, code: name == "codex" ? "node,pnpm" : "", message: "2.0"))) + "ended 0\n";
+            return string.Concat(some[7..].Split(',').Select(name => there.Contains(name) ? Event(name, "there", message: Added.Length > 0 ? Added : Lines.GetValueOrDefault(linux.Id)?.GetValueOrDefault(name) is { } held ? held + ".5" : "1.2") : Event(name, "missing", 3_000_000, code: name == "codex" ? "node,pnpm" : "", message: "2.0"))) + "ended 0\n";
         if (words.FirstOrDefault(word => word.StartsWith(start)) is { } access)
         {
             string level = access[start.Length..];
@@ -744,7 +748,14 @@ internal sealed class World : IWsl, IDisposable
         else if (script == Engine.Script("room.sh")) said = RoomTool(linux);
         else if (script == Engine.Script("update.sh")) said = UpdateTool(linux, values[0]);
         else if (script.Contains("bootstrap-wsl.sh")) said = ToolsTool(linux, script, values);
-        else if (script.StartsWith("id -un; . /etc/os-release")) said = $"{running[id]}\n{SystemId(linux)}\n";
+        else if (script.StartsWith("id -un; . /etc/os-release")) said = $"{running[id]}\n{SystemId(linux)}\n{string.Concat((Lines.GetValueOrDefault(id) ?? []).Select(line => $"{line.Key}={line.Value}\n"))}";
+        else if (script == Engine.Script("hold.sh"))
+        {
+            if (user != "root") throw new Exception("Only root may write the note.");
+            var lines = Lines.TryGetValue(id, out var before) ? before : Lines[id] = [];
+            foreach (var choice in values.Select(value => value.Split('='))) if (choice[1].Length > 0) lines[choice[0]] = choice[1]; else lines.Remove(choice[0]);
+            said = "held\n";
+        }
         else if (script == Engine.Script("right.sh")) { Rights[values[0]] = values[1]; said = "ready\n"; }
         else if (script.Contains("wsl-manager-extra.pid")) said = ExtraTool(values);
         else if (script == Engine.Script("git.sh")) said = GitTool(values);
@@ -784,7 +795,7 @@ internal sealed class World : IWsl, IDisposable
     public HttpResponseMessage Answer(HttpRequestMessage ask, int end = int.MaxValue)
     {
         string address = ask.RequestUri!.ToString(), sha = Convert.ToHexStringLower(SHA256.HashData(Image));
-        if (address.EndsWith("DistributionInfo.json")) return new(HttpStatusCode.OK) { Content = new StringContent("""{"ModernDistributions":{"Ubuntu":[{"Name":"Ubuntu-24.04","Amd64Url":{"Url":"https://example.org/24.wsl","Sha256":"0x00"}},{"Name":"Ubuntu-26.04","Amd64Url":{"Url":"https://example.org/u.wsl","Sha256":"0xSHA"}}],"Debian":[{"Name":"Debian","Amd64Url":{"Url":"https://example.org/d.wsl","Sha256":"0xSHA"}}]}}""".Replace("0xSHA", "0x" + sha.ToUpperInvariant())) };
+        if (address.EndsWith("DistributionInfo.json")) return new(HttpStatusCode.OK) { Content = new StringContent("""{"ModernDistributions":{"Ubuntu":[{"Name":"Ubuntu-24.04","Amd64Url":{"Url":"https://example.org/24.wsl","Sha256":"0xSHA"}},{"Name":"Ubuntu-26.04","Amd64Url":{"Url":"https://example.org/u.wsl","Sha256":"0xSHA"}}],"Debian":[{"Name":"Debian","Amd64Url":{"Url":"https://example.org/d.wsl","Sha256":"0xSHA"}}]}}""".Replace("0xSHA", "0x" + sha.ToUpperInvariant())) };
         if (address.EndsWith("SHA256SUM")) return new(HttpStatusCode.OK) { Content = new StringContent($"{new string('0', 64)}  CentOS-Stream-Image-WSL-Base.x86_64-10-202601010000.wsl\n{sha}  CentOS-Stream-Image-WSL-Base.x86_64-10-202612010000.wsl\n") };
         long from = ask.Headers.Range?.Ranges.First().From ?? 0;
         if (from >= Image.Length) return new(HttpStatusCode.RequestedRangeNotSatisfiable);

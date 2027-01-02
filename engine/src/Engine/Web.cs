@@ -20,10 +20,12 @@ internal sealed class Web(HttpClient client)
     private static readonly ProductInfoHeaderValue Name = new("WSL-Manager", Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0");
 
     /// <param name="from">Go on at this byte. The answer is then PartialContent, or RequestedRangeNotSatisfiable when nothing is left. A server that cannot go on sends everything.</param>
-    public async Task<HttpResponseMessage> Ask(string address, CancellationToken stop, long from = 0)
+    public async Task<HttpResponseMessage> Ask(string address, CancellationToken stop, long from = 0, string kind = "", bool isPacked = false)
     {
         using var ask = new HttpRequestMessage(HttpMethod.Get, address);
         ask.Headers.UserAgent.Add(Name);
+        if (kind.Length > 0) ask.Headers.Accept.ParseAdd(kind);
+        if (isPacked) ask.Headers.AcceptEncoding.ParseAdd("gzip");
         if (from > 0) ask.Headers.Range = new RangeHeaderValue(from, null);
         HttpResponseMessage answer;
         try { answer = await client.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false); }

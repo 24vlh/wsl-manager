@@ -1,6 +1,7 @@
 #!/bin/bash
 # The jobs and scripts of the engine inside of the real Debian, Ubuntu and CentOS, in containers without rights and without a network. systems.sh [SYSTEM] [--online]
-# With --online they have the internet, and the engine adds all developer tools and brings the programs up to date. About 20 minutes, two boxes for each system side by side.
+# SYSTEM can also be a part of what stands at the head of each result, such as "chosen versions" or "Ubuntu, 24".
+# With --online they have the internet, and the engine adds all developer tools and brings the programs up to date. About 20 minutes, three boxes for each system side by side.
 # The files of the publishers (about 1.2 GB) stay in WORK/systems. The containers and everything temporary lie in a folder of this test alone in the home folder,
 # because the disk of the projects can be small. It goes at the end, also when the test is cut off. What a killed one left goes at the next start.
 . "$(dirname "${BASH_SOURCE[0]}")/../work.sh"

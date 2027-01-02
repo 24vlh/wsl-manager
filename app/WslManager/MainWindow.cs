@@ -69,7 +69,14 @@ public sealed class MainWindow : AppShell
             Draw();
         };
 
-        var install = new Command(Lang.Say("app.install"), () => { if (pc is not null) Open(new NewLinux(pc, Download, wish => { ClosePanel(); Install(manager.Install(wish)); }).Panel()); }, "add", "Ctrl+N");
+        Command install = null!;
+        install = new Command(Lang.Say("app.install"), () =>
+        {
+            if (pc is null) return;
+            var fresh = new NewLinux(pc, Download, wish => { ClosePanel(); Install(manager.Install(wish)); }).Panel();
+            fresh.Closed += (_, _) => install.Off = null;
+            if (Open(fresh)) install.Off = Lang.Say("app.install.open");
+        }, "add", "Ctrl+N");
         var add = new Command(Lang.Say("app.add"), () => ShowAdd(), "importFile");
         var off = new Command(Lang.Say("app.off"), () => WindowsPanel.ShutDown(this, manager, closing.Token), "shutDown");
         var windows = new Command(Lang.Say("app.windows"), ShowWindows, "laptop");
@@ -589,7 +596,7 @@ public sealed class MainWindow : AppShell
         if (start.First is not null && start.First == blocked) Tell(Outcome.Warning, Lang.Say("blocked.still"));
     }
 
-    private Task<long> Download(Distro system) => manager.Download(system, closing.Token);
+    private Task<long> Download(Distro system, string release) => manager.Download(system, release, closing.Token);
 
     /// <summary>A PC without a Linux has one task. An installation that was cut off goes on in the same place.</summary>
     private void Begin()

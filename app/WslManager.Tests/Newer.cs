@@ -210,10 +210,10 @@ internal static class Newer
                 var manager = Screens.With(SampleManager.Empty(), manager => manager.Blocked = "virtualization");
                 using var window = new TestWindow(open(manager));
                 bool Says(string words) => Parts<TextBlock>(window.Window).Any(text => text.IsVisible && text.Text.Contains(words, StringComparison.Ordinal));
-                window.Until(() => Says("One setting of this PC is off"), "Nobody says what is wrong with this PC.");
+                window.Until(() => Says("Virtualization is off"), "Nobody says what is wrong with this PC.");
                 window.Invoke("Check again");
                 window.Until(() => Says("The setting is still off"), "Nobody says that it looked again.");
-                Check(Says("One setting of this PC is off") && window.Find("Install Ubuntu") is null, "It offers what can't work.");
+                Check(Says("Virtualization is off") && window.Find("Install Ubuntu") is null, "It offers what can't work.");
                 manager.Blocked = "";
                 window.Invoke("Check again");
                 window.Until(() => window.Find("Install Ubuntu") is { Enabled: true }, "The form does not come after it was switched on.");

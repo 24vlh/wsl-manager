@@ -56,9 +56,24 @@ public sealed record FoundLinux(string File, string Name, string System, DateTim
 public sealed record LostDisk(string File, string Name, DateTime Changed, long Bytes, bool IsDeleted, string From = "", bool IsDamaged = false);
 
 /// <summary>A tool that can be added to a Linux. The words are the app's, by the ID.</summary>
-/// <param name="Name">What people call it, with the version that it has or would have.</param>
+/// <param name="Name">What people call it. One that is there has its version in it.</param>
 /// <param name="Brings">The names of others that come along, because it needs them.</param>
-public sealed record Tool(string Id, string Name, long Bytes, bool IsThere = false, IReadOnlyList<string>? Brings = null);
+/// <param name="Versions">The versions that can be installed, the recommended one first. With one the person has no choice, and the line says which it is.</param>
+/// <param name="IsComing">Work that runs on this Linux installs it now.</param>
+public sealed record Tool(string Id, string Name, long Bytes, bool IsThere = false, IReadOnlyList<string>? Brings = null, IReadOnlyList<ToolVersion>? Versions = null, bool IsComing = false)
+{
+    /// <summary>The version that the person chose. Empty for a tool that has only one.</summary>
+    public string Chosen { get; init; } = "";
+}
+
+/// <summary>Work that installs a system and knows which version it is.</summary>
+public interface IHasRelease { string Release { get; } }
+
+/// <summary>A version of a system that can be installed.</summary>
+/// <param name="Name">What a person calls it, for example "26.04 LTS".</param>
+/// <param name="Until">The year in which its free updates end.</param>
+/// <param name="HasTools">The developer tools can be added to it.</param>
+public sealed record Release(string Id, string Name, int Until, bool HasTools = true);
 
 /// <summary>The part of Windows that runs Linux. Newer is empty when there is nothing newer, and null while nobody can say it. Ends is everything that closes when it is updated or shut down.</summary>
 public sealed record WindowsPart(string Version, string? Newer, IReadOnlyList<Ending> Ends);
@@ -94,7 +109,7 @@ public sealed record PcDrive(string Name, long Free, long Bytes);
 /// <param name="Blocked">What only the person can change before Linux can run here, for example "virtualization". Empty when nothing is in the way.</param>
 /// <param name="BackupFolder">On another drive than Linux, unless the PC has only one.</param>
 /// <param name="IsChosen">The person chose this folder in the settings. Otherwise the app proposes one each time.</param>
-public sealed record Proposal(IReadOnlyList<Distro> Systems, string User, string Folder, bool NeedsWindows, string BackupFolder, string Blocked = "", bool IsChosen = false);
+public sealed record Proposal(IReadOnlyList<Distro> Systems, string User, string Folder, bool NeedsWindows, string BackupFolder, string Blocked = "", bool IsChosen = false, IReadOnlyDictionary<Distro, IReadOnlyList<Release>>? Releases = null);
 
 /// <summary>Everything that the first page shows, read at one moment.</summary>
 /// <param name="Loose">Unfinished work that no row shows, for example the check of a backup.</param>
@@ -106,7 +121,7 @@ public sealed record Pc(IReadOnlyList<LinuxRow> Linux, IReadOnlyList<PcDrive> Dr
 
 /// <summary>What the person chose for a new Linux.</summary>
 /// <param name="IsFirst">It becomes the default. The first Linux of a PC becomes it without a word.</param>
-public sealed record Wish(Distro System, string Name, string Folder, string User, bool AsksPassword, bool IsFirst = false);
+public sealed record Wish(Distro System, string Name, string Folder, string User, bool AsksPassword, bool IsFirst = false, string Release = "");
 
 /// <summary>
 /// Work of the engine: its present state, every change and the way to go on after a stop. It keeps its own note on the disk,
@@ -197,7 +212,8 @@ public partial interface IManager
     Task<FoundLinux> Recognise(string file, CancellationToken stop);
 
     /// <summary>How much an installation of this system downloads. 0 while nobody can say it, for example without internet.</summary>
-    Task<long> Download(Distro system, CancellationToken stop);
+    /// <param name="release">One of <see cref="Proposal.Releases"/>. Empty is the recommended one.</param>
+    Task<long> Download(Distro system, string release, CancellationToken stop);
 
     Task Open(Target linux);
     /// <param name="folder">Empty opens the folder of the person.</param>

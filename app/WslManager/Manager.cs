@@ -162,7 +162,9 @@ public sealed partial class Manager : IManager, IDisposable
         string folder = this.folder = wanted ?? Beside(rows) ?? Roomy(drives) + Path.DirectorySeparatorChar + "Linux";
         // Only the first Linux of a PC can need something of Windows. The others show that it is there.
         bool isFirst = rows.Count == 0, needs = isFirst && !(engine.Wsl.HasPlatform && await engine.Wsl.Version(stop).ConfigureAwait(false) >= Images.LeastWsl);
-        return new Proposal([Distro.Ubuntu, Distro.Debian, Distro.CentOS], Called.Login(desk.Person), folder, needs, engine.BackupFolder(folder), needs && !desk.HasVirtualization ? "virtualization" : "", wanted is not null);
+        Distro[] systems = [Distro.Ubuntu, Distro.Debian, Distro.CentOS];
+        return new Proposal(systems, Called.Login(desk.Person), folder, needs, engine.BackupFolder(folder), needs && !desk.HasVirtualization ? "virtualization" : "", wanted is not null,
+            systems.ToDictionary(system => system, system => (IReadOnlyList<Release>)[.. Images.Releases(system).Select(one => new Release(one.Id, one.Name, one.Until.Year, engine.HasTools(system, one.Id)))]));
     }
 
     /// <summary>Where the others of the person lie, when each has a folder with its own name there.</summary>
@@ -214,7 +216,7 @@ public sealed partial class Manager : IManager, IDisposable
     public Task<IReadOnlyList<FolderName>> Names(Target linux, IReadOnlyList<string> also, CancellationToken stop) => Of(linux, () => engine.Names(linux, also, stop), stop);
     public Task<FolderName> FreeName(Target linux, FolderName seen, CancellationToken stop) => Of(linux, () => engine.FreeName(linux, seen, stop), stop);
     public Task<IBackupFiles> FilesIn(Saved backup, CancellationToken stop) => Task.Run<IBackupFiles>(async () => new FilesOf(await engine.FilesIn(backup.File, stop: stop).ConfigureAwait(false), desk.Downloads), stop);
-    public Task<long> Download(Distro system, CancellationToken stop) => Task.Run(() => engine.Images.Size(system, stop), stop);
+    public Task<long> Download(Distro system, string release, CancellationToken stop) => Task.Run(() => engine.Images.Size(system, release, stop), stop);
 
     public Task<Room> Room(Target linux, CancellationToken stop) => Of(linux, async () =>
     {
@@ -352,7 +354,7 @@ public sealed partial class Manager : IManager, IDisposable
 
     private EngineWork Work(Job job) => works.GetOrAdd(job.Note.Id, _ => new EngineWork(this, job));
 
-    public IWork Install(Wish wish) => Work(engine.Install(wish.System, wish.Name, engine.FreeFolder(wish.Folder), wish.User, wish.AsksPassword ? AdminRight.Asks : AdminRight.Free, makeDefault: wish.IsFirst || engine.Wsl.List().All(linux => Engine.Owner(linux).Length > 0)));
+    public IWork Install(Wish wish) => Work(engine.Install(wish.System, wish.Name, engine.FreeFolder(wish.Folder), wish.User, wish.AsksPassword ? AdminRight.Asks : AdminRight.Free, makeDefault: wish.IsFirst || engine.Wsl.List().All(linux => Engine.Owner(linux).Length > 0), release: wish.Release));
     public IWork Backup(Target linux, LinuxUse seen, string remark = "") => Work(engine.Backup(linux, engine.PlanOf(linux.Id)?.Folder ?? engine.BackupFolder(linux.Folder), remark, seen));
     /// <summary>The restored one is made beside today's, so it needs a folder of its own: "Shop-2" beside "Shop", and the next time "Shop" again.</summary>
     public IWork GoBack(Target linux, Saved backup, LinuxUse seen) => Work(engine.GoBack(linux, backup.File, engine.FreeFolder(Engine.Unnumbered(engine.BackFolder(linux.Id) is { } wanted ? Path.Combine(wanted, linux.Name) : linux.Folder)), engine.PlanOf(linux.Id)?.Folder ?? engine.BackupFolder(linux.Folder), seen, isTrusted: backup.NeedsYes));
@@ -590,7 +592,7 @@ public sealed partial class Manager : IManager, IDisposable
 }
 
 /// <summary>A job of the engine, as the window follows it.</summary>
-internal sealed class EngineWork : IWork
+internal sealed class EngineWork : IWork, IHasRelease
 {
     /// <summary>What an installation takes after the download on an ordinary PC.</summary>
     private static readonly TimeSpan Rest = TimeSpan.FromSeconds(40);
@@ -618,6 +620,10 @@ internal sealed class EngineWork : IWork
     public bool HasAnswered => job.Note is { Kind: "check-backup", State: JobState.Failed };
     private bool IsAboutFile => job.Note.Kind is "check-backup" or "copy-backup";
     public string Makes => job.Note.Kind switch { "install" or "restore" or "add-disk" or "bring-disk" => job.Note["name"], "copy" or "rebuild" => job.Note["newName"], _ => "" };
+    /// <summary>The version of the system that it installs, as the person chose it. Empty for one without a choice.</summary>
+    public string Release => job.Note.Kind == "install" && Enum.TryParse<Distro>(job.Note["system"], out var system) ? Images.Releases(system).FirstOrDefault(one => one.Id == job.Note["version"] || job.Note["version"].Length == 0)?.Name ?? job.Note["version"] : "";
+    /// <summary>The tools that it adds.</summary>
+    public IReadOnlyList<string> Tools => job.Note is { Kind: "tools" } note && note["update"].Length == 0 ? note["tools"].Split(',') : [];
     public bool IsRunning { get; private set; }
     public string Folder => Fact("into") is { Length: > 0 } into ? into : job.Note["newFolder"] is { Length: > 0 } other ? other : job.Note["folder"];
     public string User => job.Note["user"] is { Length: > 0 } user ? user : job.Note["who"] is { Length: > 0 } who ? who : Fact("login");

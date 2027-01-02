@@ -235,8 +235,55 @@ internal static class Program
                     Check(weekly.IsChecked == false && Plan() is null, "It is on without a yes.");
                     weekly.IsChecked = true;
                     window.Until(() => Plan() is { Day: DayOfWeek.Sunday, Keep: 3 }, "There is no plan.");
+                    // The folder can be chosen after it, too.
+                    var folder = Parts<System.Windows.Controls.TextBox>(window.Window).First(box => box.Text == Plan()!.Folder);
+                    folder.Text = @"E:\Copies";
+                    window.Until(() => Plan() is { Folder: @"E:\Copies", Keep: 3 }, "The plan has the folder from before.");
                     weekly.IsChecked = false;
                     window.Until(() => Plan() is null, "The plan is there still.");
+                    folder.Text = @"E:\Others";
+                    window.Wait(TimeSpan.FromMilliseconds(300));
+                    Check(Plan() is null, "Another folder turned it on.");
+                    weekly.IsChecked = true;
+                    window.Until(() => Plan() is { Folder: @"E:\Others" }, "It does not take the folder that is there.");
+                }),
+                ("another version of Ubuntu says what it downloads, how long it gets updates and that the tools need the newest, and is what gets installed", () =>
+                {
+                    var manager = SampleManager.Empty();
+                    using var window = new TestWindow(Window(manager));
+                    bool Shows(string words) => Parts<System.Windows.Controls.TextBlock>(window.Window).Any(text => text.IsVisible && Plain(text).Contains(words));
+                    window.Until(() => Shows("Free updates until 2031"), "The page did not come.");
+                    Check(!Shows("The developer tools need"), "The newest has the tools.");
+                    var version = Parts<System.Windows.Controls.ComboBox>(window.Window).First(box => box.IsVisible);
+                    version.SelectedIndex = 1;
+                    window.Until(() => Shows("348 MB") && Shows("Free updates until 2029") && Shows("The developer tools need 26.04 LTS"), "It shows: " + string.Join(" | ", Parts<System.Windows.Controls.TextBlock>(window.Window).Where(text => text.IsVisible).Select(Plain)));
+                    window.Invoke("Install Ubuntu");
+                    window.Until(() => manager.Done.Contains("install Ubuntu 24.04"), "Installed: " + string.Join(", ", manager.Done));
+                }),
+                ("the version of a tool is chosen in its line, and nothing is added beside other tools that are being installed", () =>
+                {
+                    foreach (bool isBusy in new[] { false, true })
+                    {
+                        var manager = SampleManager.Four(isMissing: false);
+                        manager.Comes14 = isBusy;
+                        using var window = new TestWindow(Window(manager));
+                        window.Until(() => window.Find("More for Test") is not null, "The list did not come.");
+                        window.Invoke("More for Test");
+                        window.Until(() => window.Find("Developer tools…") is not null, "The menu did not open.");
+                        window.Invoke("Developer tools…");
+                        window.Until(() => Parts<System.Windows.Controls.ComboBox>(window.Window).Any(box => box.IsVisible), "No version can be chosen.");
+                        var version = Parts<System.Windows.Controls.ComboBox>(window.Window).Single(box => box.IsVisible);
+                        foreach (var tick in Parts<System.Windows.Controls.CheckBox>(window.Window).Where(box => box.IsVisible).Take(2)) tick.IsChecked = true;
+                        version.SelectedIndex = 1;
+                        window.Until(() => window.Find("Add 2 tools, 144 MB") is not null, "The button does not count the ticks.");
+                        if (isBusy)
+                        {
+                            Check(window.Find("Add 2 tools, 144 MB") is { Enabled: false }, "It can be added beside the others.");
+                            continue;
+                        }
+                        window.Invoke("Add 2 tools, 144 MB");
+                        window.Until(() => manager.Done.Contains("add node=24 python"), "Added: " + string.Join(", ", manager.Done));
+                    }
                 }),
                 ("a list that can't be read says only that, and comes back with Look again", () =>
                 {
@@ -806,7 +853,7 @@ internal static partial class Screens
         ("InstallDefault", () => SampleManager.Four(isMissing: false), screen => { screen.Wait(300).Press(Say("Install Linux…")).Wait(300); screen.All<System.Windows.Controls.CheckBox>().Last().IsChecked = true; screen.Wait(100); }),
         ("InstallRestart", () => With(SampleManager.Empty(), manager => manager.Fails = ("wsl", new Problem(Problem.RestartNeeded))), screen => screen.Wait(300).Press(Say("Install Ubuntu")).Wait(700)),
         ("Password", SampleManager.Empty, screen => screen.Wait(300).Press(Say("Ask for a password before changes to the system")).Press(Say("Install Ubuntu")).Came()),
-        ("Tools", () => SampleManager.Four(isMissing: false), screen => More(screen, "Test").Item(Say("Developer tools…")).Wait(300)),
+        ("Tools", () => With(SampleManager.Four(isMissing: false), manager => manager.Comes14 = true), screen => More(screen, "Test").Item(Say("Developer tools…")).Wait(300)),
         ("ToolsWait", () => With(SampleManager.Four(isMissing: false), manager => manager.AnswersLater.Add("Tools")), screen => More(screen, "Test").Item(Say("Developer tools…")).Wait(700)),
         ("ToolsSilent", () => With(SampleManager.Four(isMissing: false), manager => manager.AnswersLater.Add("Tools")), screen =>
         {

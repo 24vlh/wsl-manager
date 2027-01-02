@@ -36,7 +36,7 @@ async Task<int> Do()
             foreach (var finding in found.Found) Console.WriteLine(json ? JsonSerializer.Serialize(finding, form) : $"{finding.IsGood switch { true => "good", false => "WRONG", _ => "not looked at" },-14}{finding.Id} {finding.ProblemCode} {string.Join(" ", finding.Facts?.Select(fact => fact.Key + "=" + fact.Value) ?? [])} {finding.Detail}");
             return found.Found.All(finding => finding.IsGood == true) ? 0 : 1;
         case ["install", var system, var name]:
-            return await Run(engine.Install(Enum.Parse<Distro>(system, true), name, Folder(name), Need("user", "the name of your login"), Right(Need("sudo", "asks: it wants the password of the login, free: it asks for nothing")), args.Contains("--default")));
+            return await Run(engine.Install(Enum.Parse<Distro>(system, true), name, Folder(name), Need("user", "the name of your login"), Right(Need("sudo", "asks: it wants the password of the login, free: it asks for nothing")), args.Contains("--default"), Option("version")));
         case ["backup", var name]:
             return await Run(engine.Backup(Target.Of(Named(name)), Need("to", "a folder for the backup"), Option("note"), await Seen(name)));
         case ["plans"]:
@@ -175,7 +175,7 @@ async Task<int> Do()
             Console.WriteLine("""
                 wsl-manager list
                 wsl-manager check [NAME]
-                wsl-manager install ubuntu|centos|debian NAME --folder=D:\WSL\NAME --user=alex --sudo=asks|free [--default]
+                wsl-manager install ubuntu|centos|debian NAME --folder=D:\WSL\NAME --user=alex --sudo=asks|free [--version=24.04] [--default]
                 wsl-manager backup NAME --to=E:\Backups [--note=TEXT]
                 wsl-manager plan NAME daily|sunday|never --to=E:\Backups [--keep=3]
                 wsl-manager plans

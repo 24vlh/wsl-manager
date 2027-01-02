@@ -66,7 +66,12 @@ if command -v apt-get >/dev/null; then
   whole() { [ -z "$(dpkg --audit 2>&1)" ]; }
 elif command -v dnf >/dev/null; then
   waits() {
-    all=$(dnf -q repoquery --upgrades --latest-limit=1 --qf '%{name} %{downloadsize} %{version}-%{release}\n' 2>>"$log" </dev/null) || fail
+    # Only check-update keeps to a lock on a version, as the update itself does. repoquery knows the size. A long name pushes the rest to the next line.
+    code=0; all=$(dnf -q check-update 2>>"$log" </dev/null) || code=$?
+    [ "$code" -eq 0 ] || [ "$code" -eq 100 ] || fail
+    all=$(printf '%s\n' "$all" | awk '/^Obsoleting/ {exit} {for (i = 1; i <= NF; i++) {part[n++] = $i; if (n == 3) {at = match(part[0], /\.[^.]*$/); print substr(part[0], 1, at - 1) "-" part[1] substr(part[0], at); n = 0}}}')
+    # shellcheck disable=SC2086
+    [ -z "$all" ] || all=$(dnf -q repoquery --latest-limit=1 --qf '%{name} %{downloadsize} %{version}-%{release}\n' $all 2>>"$log" </dev/null) || fail
     count=$(printf '%s\n' "$all" | awk 'NF == 3 {n++} END {print n + 0}'); bytes=$(printf '%s\n' "$all" | awk 'NF == 3 {sum += $2} END {printf "%.0f", sum}')
     names=$(printf '%s\n' "$all" | while read -r name size next; do [ -n "$next" ] || continue; printf '%s\t%s\t%s\n' "$name" "$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$name" 2>/dev/null | grep -v ' ' | tail -n 1)" "$next"; done)
   }

@@ -17,13 +17,15 @@ public sealed partial class Engine
     public Engine(string data, IWsl wsl, Files? files = null, HttpClient? web = null)
     {
         (Data, Wsl, Files) = (data, wsl, files ?? new Files());
-        Images = new Images(this, web ?? new HttpClient { Timeout = TimeSpan.FromSeconds(100) });
+        web ??= new HttpClient { Timeout = TimeSpan.FromSeconds(100) };
+        (Images, versions) = (new Images(this, web), new Versions(new Web(web)));
     }
 
     public string Data { get; }
     public IWsl Wsl { get; }
     public Files Files { get; }
     public Images Images { get; }
+    private readonly Versions versions;
     internal string NotesFolder => Path.Combine(Data, "Jobs");
     /// <summary>How long a job waits before it tries the internet again.</summary>
     public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(3);
@@ -36,12 +38,14 @@ public sealed partial class Engine
 
     /// <summary>A new Linux: only the system, ready to use. Developer tools are a job of their own. Its login has no password yet.</summary>
     /// <param name="right">Free: the login administers without being asked. Asks: it has to type a password, which the person chooses afterwards with <see cref="ChoosePassword"/>. There is no default here, because this opens something.</param>
-    public Job Install(Distro system, string name, string folder, string user, AdminRight right, bool makeDefault = false)
+    /// <param name="release">One of <see cref="Images.Releases"/>. Empty takes the recommended one.</param>
+    public Job Install(Distro system, string name, string folder, string user, AdminRight right, bool makeDefault = false, string release = "")
     {
+        if (release.Length > 0 && Images.Releases(system).All(one => one.Id != release)) throw new ArgumentException($"No such version: {system} {release}", nameof(release));
         CheckName(name);
         CheckLogin(user);
         CheckFree(name, folder);
-        return Add("install", [("system", system.ToString()), ("name", name), ("folder", Full(folder)), .. On(folder), ("user", user), ("right", Word(right)), ("default", makeDefault ? "1" : "")]);
+        return Add("install", [("system", system.ToString()), ("name", name), ("folder", Full(folder)), .. On(folder), ("user", user), ("right", Word(right)), ("default", makeDefault ? "1" : ""), ("version", release)]);
     }
 
     // Every job that stops a Linux takes "seen": what the person saw running and said yes to. Without it nobody was asked, and then the job never stops a Linux that is in use.

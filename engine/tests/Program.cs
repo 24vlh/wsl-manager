@@ -157,8 +157,9 @@ var jobs = new (string Name, Func<World, Engine, Job> Start, Action<World> Compl
     }),
     ("move", (w, e) => e.Move(Centos(w), w.In("E/Linux/CentOS9")), Moved),
     ("move on the same drive", (w, e) => { w.IsOneDrive = true; return e.Move(Centos(w), w.In("E/Linux/CentOS9")); }, Moved),
-    ("tools", (w, e) => e.AddTools(Centos(w), ["node", "git"]), w =>
+    ("tools", (w, e) => e.AddTools(Centos(w), ["node", "git"], new Dictionary<string, string> { ["node"] = "22" }), w =>
     {
+        Check(w.Lines[w.Named("CentOS9").Id] is { Count: 1 } kept && kept["node"] == "22", "The chosen version is not kept.");
         Check(w.ToolsThere[w.Named("CentOS9").Id].SetEquals(["git", "node"]), "The tools are not there.");
         Check(w.All.Count == 2 && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "The Linux changed.");
     }),
@@ -1558,6 +1559,23 @@ await Test("a connection that breaks while it is made is waited for", async () =
     var job = engine.Install(Distro.Debian, "Second", world.In("D/WSL/Second"), "alex", AdminRight.Free);
     await engine.Run(job).WaitAsync(TimeSpan.FromSeconds(20));
     Check(job.Note.State == JobState.Done, job.Note.ProblemCode);
+});
+await Test("another version of Ubuntu: its own file comes, the note knows it, and one without free updates is refused", async () =>
+{
+    using var world = await Pc();
+    var engine = world.Reopen();
+    List<string> files = [];
+    world.Web = ask => { if (ask.RequestUri!.ToString().EndsWith(".wsl")) lock (files) files.Add(ask.RequestUri.Segments[^1]); return Task.FromResult(world.Answer(ask)); };
+    Check(string.Join(",", Images.Releases(Distro.Ubuntu).Take(2).Select(one => one.Id)) == "26.04,24.04" && Images.Releases(Distro.Debian).Count == 1 && Images.Releases(Distro.CentOS).Count == 1, "Offered: " + string.Join(",", Images.Releases(Distro.Ubuntu)));
+    Check(Images.Releases(Distro.Ubuntu).All(one => one.Id == "26.04" || one.Until >= DateOnly.FromDateTime(DateTime.UtcNow)), "One without free updates is offered.");
+    Check(engine.Images is not null && new Engine(world.In("Data"), world) is var real && real.HasTools(Distro.Ubuntu, "26.04") && !real.HasTools(Distro.Ubuntu, "24.04") && real.HasTools(Distro.Debian, "13") && real.HasTools(Distro.CentOS, "10"), "It says wrongly for which versions it has tools.");
+    var job = engine.Install(Distro.Ubuntu, "Second", world.In("D/WSL/Second"), "alex", AdminRight.Free, release: "24.04");
+    await engine.Run(job);
+    Check(job.Note.State == JobState.Done && files.SequenceEqual(["24.wsl"]) && job.Note.Facts["release"] == "24.wsl", $"{job.Note.State} {job.Note.ProblemCode} {string.Join(",", files)}");
+    job = engine.Install(Distro.Ubuntu, "Third", world.In("D/WSL/Third"), "alex", AdminRight.Free);
+    await engine.Run(job);
+    Check(job.Note.State == JobState.Done && job.Note.Facts["release"] == "u.wsl", $"{job.Note.State} {job.Note.ProblemCode} {string.Join(",", files)}");
+    try { engine.Install(Distro.Ubuntu, "Old", world.In("D/WSL/Old"), "alex", AdminRight.Free, release: "20.04"); Check(false, "One that gets no free updates was accepted."); } catch (ArgumentException) { }
 });
 await Test("a file that the publisher has just replaced: the list is read once more", async () =>
 {
@@ -3553,7 +3571,7 @@ await Test("developer tools: which are there, only what was ticked comes, and wh
     foreach (var (system, called) in new[] { ("arch:", "Arch Linux"), ("centos:9", "CentOS Stream 9") })
     {
         world.SystemId = _ => $"{system}\n{called}";
-        Check((await Refused(() => engine.Tools(Centos(world)))) is { Code: Problem.NoTools } none && none.Facts["system"] == called && none.Facts["systems"] == "CentOS Stream 10", "It has scripts for " + called);
+        Check((await Refused(() => engine.Tools(Centos(world)))) is { Code: Problem.NoTools } none && none.Facts["system"] == called && none.Facts["systems"].Split(", ").Order().SequenceEqual(["CentOS Stream 10", "Debian", "Ubuntu"]), "It has scripts for " + called);
     }
     // The program itself holds the scripts of "wsl" for the three systems that it installs.
     foreach (var system in Enum.GetValues<Distro>())
@@ -3579,6 +3597,105 @@ await Test("developer tools: more of them, their versions, what comes along, new
     Check(!world.ToolsThere[linux.Id].Contains("guard") && world.ToolsThere[linux.Id].Contains("prompt"), "It is still on, or both are off.");
     foreach (Action wrong in (Action[])[() => engine.AddTools(linux, ["vim"]), () => engine.AddTools(linux, []), () => engine.TurnOff(linux, "node").GetAwaiter().GetResult()])
         try { wrong(); Check(false, "Something else was accepted."); } catch (ArgumentException) { }
+});
+
+await Test("versions: each maker's own way to say them becomes at most three lines, the recommended one first", () =>
+{
+    string Said(IReadOnlyList<ToolVersion> all) => string.Join(", ", all.Select(one => one.Id == one.Name ? one.Id : $"{one.Id}={one.Name}"));
+    foreach (var (versions, isExact, said) in new (string, bool, string)[]
+    {
+        ("20.3.1 21.2.0 21.10.4 22.3.0 22.4.0-rc.1 23.0.0-next.2", false, "22=22.3, 21=21.10, 20=20.3"),
+        ("0.178.0 0.179.1 0.179.0 0.180.0 0.177.2", false, "0.180, 0.179, 0.178"),
+        ("2.1.332-1 2.1.345-1 2.1.352-1 2.1.9-1", false, "2.1.352, 2.1.345, 2.1.332"),
+        ("2.108.0 2.107.0 2.106.1 2.106.0", true, "2.108.0, 2.107.0, 2.106.1"),
+        ("7.6.11-1.deb 7.7.0-1.deb 7.7.1-1.deb", false, "7.7, 7.6"),
+        ("5.1.0", false, "5.1.0"), ("", false, ""), ("what 1.2", false, "")
+    })
+        Check(Said(Versions.Lines(versions.Split(' '), isExact)) == said, $"{versions}: {Said(Versions.Lines(versions.Split(' '), isExact))}");
+    const string nodes = """{"v0.12":{"start":"2015-02-06","end":"2016-12-31"},"v20":{"start":"2023-04-18","lts":"2023-10-24","end":"2026-04-30"},"v22":{"start":"2024-04-24","lts":"2024-10-29","end":"2027-04-30"},"v24":{"start":"2025-05-06","lts":"2025-10-28","end":"2028-04-30"},"v26":{"start":"2026-04-22","lts":"2026-10-28","end":"2029-04-30"},"v27":{"start":"2027-04-20","end":"2030-04-30"}}""";
+    Check(Said(Versions.Node(nodes, new DateTime(2027, 1, 2))) == "26=26 LTS, 24=24 LTS, 22=22 LTS", Said(Versions.Node(nodes, new DateTime(2027, 1, 2))));
+    Check(Said(Versions.Node(nodes, new DateTime(2026, 6, 1))) == "24=24 LTS, 26, 22=22 LTS", "Before its long support: " + Said(Versions.Node(nodes, new DateTime(2026, 6, 1))));
+    return Task.CompletedTask;
+});
+
+await Test("versions of tools: what each maker has is offered, without one of them the page still comes, and the chosen one is kept", async () =>
+{
+    using var world = await Pc(runs: false);
+    var linux = Centos(world);
+    static HttpResponseMessage Text(string text, bool isPacked = false)
+    {
+        if (!isPacked) return new(HttpStatusCode.OK) { Content = new StringContent(text) };
+        using var packed = new MemoryStream();
+        using (var pack = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest)) pack.Write(Encoding.UTF8.GetBytes(text));
+        return new(HttpStatusCode.OK) { Content = new ByteArrayContent(packed.ToArray()) };
+    }
+    bool isSlow = false, isOff = false;
+    int asked = 0;
+    world.Web = async ask =>
+    {
+        Interlocked.Increment(ref asked);
+        if (isOff) throw new HttpRequestException(HttpRequestError.NameResolutionError, "No such host");
+        if (isSlow) await Task.Delay(Timeout.Infinite, default(CancellationToken)).WaitAsync(TimeSpan.FromSeconds(3));
+        return ask.RequestUri!.ToString() switch
+        {
+            var at when at.EndsWith("schedule.json") => Text("""{"v24":{"start":"2025-05-06","lts":"2025-10-28","end":"2099-04-30"},"v26":{"start":"2026-04-22","lts":"2026-10-28","end":"2099-04-30"}}"""),
+            var at when at.EndsWith("releases.atom") => Text("<title>Release notes from cli</title><title>GitHub CLI 2.108.0</title><title>GitHub CLI 2.107.0</title><title>GitHub CLI 2.109.0-pre</title>"),
+            var at when at.EndsWith("repomd.xml") => Text("""<data type="primary"><location href="repodata/1-primary.xml.gz"/></data>"""),
+            var at when at.Contains("rhel/10") => Text("""<name>powershell</name><arch>x86_64</arch><version epoch="0" ver="7.6.3" rel="1.rh"/><name>powershell</name><arch>x86_64</arch><version epoch="0" ver="7.7.1" rel="1.rh"/><name>powershell-lts</name><arch>x86_64</arch><version epoch="0" ver="7.6.3" rel="1.rh"/>""", true),
+            var at when at.Contains("downloads.claude.ai") => Text("""<name>claude-code</name><arch>x86_64</arch><version epoch="0" ver="2.1.352" rel="1"/><name>claude-code</name><arch>x86_64</arch><version epoch="0" ver="2.1.345" rel="1"/>""", true),
+            var at when at.EndsWith("/typescript") => new(HttpStatusCode.InternalServerError),
+            _ => Text("""{"dist-tags":{"latest":"22.3.0"},"versions":{"21.2.0":{},"21.3.0":{"deprecated":"broken"},"22.3.0":{},"23.0.0":{}}}""", true)
+        };
+    };
+    string Offered(IReadOnlyList<LinuxTool> all) => string.Join("; ", all.Where(tool => tool.Versions.Count > 0).Select(tool => $"{tool.Id} {string.Join(",", tool.Versions.Select(one => one.Name))}"));
+    var engine = world.Reopen();
+    Check(Offered(await engine.Tools(linux)) == "node 26 LTS,24 LTS", "Offered: " + Offered(await engine.Tools(linux)));
+    string more = Offered(await engine.MoreTools(linux));
+    Check(more == "pnpm 22.3,21.2; angular 22.3,21.2; nest 22.3,21.2; powershell 7.7,7.6 LTS; gh 2.108.0,2.107.0; codex 22.3,21.2; claude 2.1.352,2.1.345", "Offered: " + more);
+    world.ToolsThere[linux.Id] = ["node"];
+    Check(Offered(await engine.Tools(linux)).Length == 0, "One that is there is offered in another version.");
+    world.ToolsThere[linux.Id] = [];
+    int before = asked;
+    await engine.Tools(linux);
+    Check(asked == before, "The same maker is asked again at once.");
+    isOff = true;
+    Check(await world.Reopen().Tools(linux) is { Count: 5 } none && Offered(none).Length == 0, "Without internet the page does not come.");
+    (isOff, isSlow) = (false, true);
+    var patient = world.Reopen();
+    patient.VersionPatience = TimeSpan.FromMilliseconds(100);
+    var clock = Stopwatch.StartNew();
+    Check((await patient.Tools(linux)).Count == 5 && clock.Elapsed < TimeSpan.FromSeconds(2), "The page waits for a maker that does not answer.");
+    isSlow = false;
+
+    var job = engine.AddTools(linux, ["node", "angular", "gh"], new Dictionary<string, string> { ["node"] = "24", ["angular"] = "21" });
+    await engine.Run(job);
+    string Kept() => string.Join(",", world.Lines[linux.Id].Select(line => $"{line.Key}={line.Value}"));
+    Check(job.Note.State == JobState.Done && Kept() == "angular=21,node=24", $"{job.Note.State} {job.Note.ProblemCode} {job.Note.ProblemDetail} {Kept()}");
+    await engine.Run(engine.UpdateTools(linux, ["node", "angular"]));
+    Check(Kept() == "angular=21,node=24", "An update forgets the choice: " + Kept());
+    world.ToolsThere[linux.Id].Remove("angular");
+    await engine.Run(engine.AddTools(linux, ["angular"]));
+    Check(Kept() == "node=24", "The newest was wanted, and the old choice still counts: " + Kept());
+    (world.Added, _) = ("7.7.1", world.ToolsThere[linux.Id].Remove("powershell"));
+    job = engine.AddTools(linux, ["powershell"], new Dictionary<string, string> { ["powershell"] = "7.6" });
+    await engine.Run(job);
+    Check(job.Note is { State: JobState.Failed, ProblemCode: Problem.NotProved }, $"Another version than the chosen one counts as good: {job.Note.State} {job.Note.ProblemCode}");
+    foreach (var (tool, version) in new[] { ("git", "2"), ("python", "3.13"), ("node", "24; reboot"), ("node", "lts"), ("gh", "2.1.0") })
+        try { engine.AddTools(linux, ["git", "python", "node"], new Dictionary<string, string> { [tool] = version }); Check(false, $"{tool} {version} was accepted."); } catch (ArgumentException) { }
+
+    // The scripts of "wsl" are as they are. Each place where they order a version has to be found, or the newest would come without a word.
+    foreach (var system in Enum.GetValues<Distro>())
+    {
+        var files = new Engine(world.In("Data"), world).ToolFiles(system);
+        Check(ReferenceEquals(Engine.Held(files, []), files) && ReferenceEquals(Engine.Held(files, ["vim=1", "node=$(id)", ""]), files), $"{system}: the files change without a choice.");
+        var held = Engine.Held(files, ["node=22", "pnpm=11", "typescript=6", "angular=21", "nest=11", "codex=0.179"]);
+        string script = Encoding.UTF8.GetString(held["bootstrap-wsl.sh"]), own = Encoding.UTF8.GetString(held["system.sh"]);
+        Check(!script.Contains("pnpm@latest") && Regex.Count(script, "pnpm@11 --activate") == 2 && Regex.IsMatch(script, "(?m)^ *run_node su - .*pnpm@11") && Regex.Count(script, @"pnpm --version.*\. != 11\.\*") == 1, $"{system}: pnpm is not ordered in its version.");
+        Check(script.Contains("pnpm add -g typescript@6 @nestjs/cli@11 @angular/cli@21\n") && script.Contains("pnpm add -g @openai/codex@0.179\n") && script.Contains("pnpm add -g \"${node_packages[$tool]}${lines[$tool]:+@${lines[$tool]}}\""), $"{system}: a tool of pnpm is not ordered in its version.");
+        Check(script.Contains("registry.npmjs.org/${node_packages[$1]}/latest"), $"{system}: the look for the newest changed.");
+        Check(own.Contains("[node]=22") && own.EndsWith(Engine.Script("versions.sh")[Engine.Script("common.sh").Length..]), $"{system}: the lines are not there.");
+        Check(system == Distro.CentOS || own.Contains("add_node_source() {") && own.Contains("/node_24.x "), $"{system}: the source of Node.js has another form, so versions.sh does not find it.");
+    }
 });
 
 await Test("a complete setup: what is wrong is named, it is done, checked and brought up to date, and a person logs in", async () =>

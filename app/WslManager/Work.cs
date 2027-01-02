@@ -91,7 +91,7 @@ internal static class Work
     public static ShownJob Show(IWork work, Func<Task>? others = null)
     {
         var before = work.Now;
-        object[] all = [before.Name, States.Drive(work.Folder), work.User, work.Makes];
+        object[] all = [before.Name, States.Drive(work.Folder), work.User, work.Makes, work.Folder];
         string Say(string what) => Lang.Say($"work.{before.Kind}.{what}", all);
 
         var job = new ShownJob(Say("title"), async (job, stop) =>

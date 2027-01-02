@@ -52,34 +52,49 @@ internal static class InstallPage
             .Goes([.. goes]).Stays(Lang.Say("install.giveup.stays"));
     }
 
+    private static string Release(IWork work) => (work as IHasRelease)?.Release ?? "";
+
     public static UIElement Ready(MainWindow window, IWork work, string backups, IManager manager, Action list)
     {
         string name = work.Now.Name;
         LineButton Leads(string glyph, string what, Func<Task> go) => States.Leads(glyph, Lang.Say("ready." + what), Lang.Say($"ready.{what}.why"), go);
         async Task<LinuxRow?> Its() => (await manager.Look(default)).Linux.FirstOrDefault(row => row.Name == name);
+        var folder = new TextBox { Text = backups };
         // Off until the person wants it. It takes room on a drive.
-        var weekly = Choice.Switch(Lang.Say("ready.backup"), Lang.Say(States.Drive(backups) == States.Drive(work.Folder) ? "ready.backup.one" : "ready.backup.why", backups));
+        string Why() => Lang.Say(States.Drive(folder.Text) == States.Drive(work.Folder) ? "ready.backup.one" : "ready.backup.why", folder.Text);
+        var weekly = Choice.Switch(Lang.Say("ready.backup"), Why());
         async void Plan(object? sender, RoutedEventArgs e)
         {
             bool isOn = weekly.IsChecked == true;
-            try { if (await Its() is { } linux && linux.Plan is not null != isOn) await manager.SetPlan(linux.Target, isOn ? BackupPlan.Usual(backups) : null); }
+            BackupPlan? now = null;
+            try
+            {
+                if (await Its() is not { } linux) return;
+                now = linux.Plan;
+                if (!isOn && now is not null) await manager.SetPlan(linux.Target, null);
+                if (isOn && now?.Folder != folder.Text) await manager.SetPlan(linux.Target, (now ?? BackupPlan.Usual("")) with { Folder = folder.Text });
+            }
             catch (Problem problem)
             {
-                // The switch shows what is true.
-                weekly.IsChecked = !isOn;
+                // The switch and the folder show what is true.
+                if (isOn && now is not null) folder.Text = now.Folder; else weekly.IsChecked = !isOn;
                 Problems.Tell(Problems.Say(problem, name));
             }
         }
+        var where = new Summary(Lang.Say("ready.backup.where"), () => folder.Text, new PathField(Lang.Say("ready.backup.folder"), folder, _ => Pick.Folder("backups", Lang.Say("ready.backup.folder").Replace("_", ""))));
         weekly.Checked += Plan;
+        // The folder can be chosen before the switch is on and after it. While somebody types, half a path is no folder.
+        folder.TextChanged += (_, e) => { Choice.Explain(weekly, Why()); if (!folder.IsKeyboardFocused && weekly.IsChecked == true) Plan(folder, e); };
+        folder.LostKeyboardFocus += (_, e) => { if (weekly.IsChecked == true) Plan(folder, e); };
         weekly.Unchecked += Plan;
         var answer = new ResultHeader();
-        answer.Show(Answer.Yes, Lang.Say("ready.title", name), Lang.Say("ready.why", work.User),
+        answer.Show(Answer.Yes, Lang.Say("ready.title", Release(work) is { Length: > 0 } version ? name + " " + version : name), Lang.Say("ready.why", work.User) + " " + Lang.Say("ready.where", work.Folder),
             new Command(Lang.Say("ready.open", name), async () => { if (await Its() is { } linux) await manager.Open(linux.Target); }, "terminal"),
             new Command(Lang.Say("ready.list"), list), Lang.Say("ready.note", name));
         return new Stack(answer, Words.Section(Lang.Say("ready.next")),
             Leads("article", "first", () => { window.ShowHelp("first"); return Task.CompletedTask; }),
             Leads("openFolder", "files", async () => { if (await Its() is { } linux) await manager.OpenFiles(linux.Target); }),
             Leads("code", "tools", async () => { if (await Its() is { } linux) await window.ShowTools(linux); }),
-            weekly);
+            weekly, where);
     }
 }

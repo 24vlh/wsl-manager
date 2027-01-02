@@ -40,11 +40,12 @@ public sealed partial class SampleManager
     public HashSet<string> Has { get; } = ["pnpm", "typescript"];
     private static readonly (string Id, string Name, long Megabytes, string[] Brings)[] more =
     [
-        ("terminal", "ripgrep, jq, fd, bat", 14, []), ("pnpm", "pnpm 11.9.0", 0, ["Node.js"]), ("typescript", "TypeScript 6.2.0", 0, ["Node.js", "pnpm"]), ("angular", "Angular CLI 22.4.1", 0, ["Node.js", "pnpm"]), ("nest", "Nest CLI 12.1.0", 0, ["Node.js", "pnpm"]),
-        ("browser", "Chrome", 121, []), ("powershell", "PowerShell 7.7.1", 74, []), ("gh", "GitHub CLI 2.99.0", 16, []), ("codex", "Codex CLI", 0, ["Node.js", "pnpm", "Bubblewrap"]), ("claude", "Claude CLI", 61, []), ("sandbox", "Bubblewrap 0.12.0", 1, []), ("cairo", "Cairo 1.18.4", 2, [])
+        ("terminal", "ripgrep, jq, fd, bat", 14, []), ("pnpm", "pnpm", 0, ["Node.js"]), ("typescript", "TypeScript", 0, ["Node.js", "pnpm"]), ("angular", "Angular CLI", 0, ["Node.js", "pnpm"]), ("nest", "Nest CLI", 0, ["Node.js", "pnpm"]),
+        ("browser", "Chrome", 121, []), ("powershell", "PowerShell", 74, []), ("gh", "GitHub CLI", 16, []), ("codex", "Codex CLI", 0, ["Node.js", "pnpm", "Bubblewrap"]), ("claude", "Claude CLI", 61, []), ("sandbox", "Bubblewrap", 1, []), ("cairo", "Cairo", 2, [])
     ];
+    private static readonly Dictionary<string, string[]> versions = new() { ["pnpm"] = ["11.9", "10.34"], ["TypeScript"] = ["6.2", "6.1", "5.9"], ["Angular CLI"] = ["22.4", "21.2", "20.3"], ["Nest CLI"] = ["12.1", "11.0"], ["PowerShell"] = ["7.7", "7.6 LTS", "7.4 LTS"], ["GitHub CLI"] = ["2.99", "2.98", "2.97"], ["Codex CLI"] = ["0.98", "0.97"], ["Claude CLI"] = ["2.9", "2.8"], ["Bubblewrap"] = ["0.12"], ["Cairo"] = ["1.18"], ["Chrome"] = ["147"] };
     public Task<IReadOnlyList<Tool>> MoreTools(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<Tool>>(
-        [.. more.Select(tool => new Tool(tool.Id, tool.Name, tool.Megabytes << 20, Has.Contains(tool.Id), tool.Brings)), .. Settings.Select(one => new Tool(one.Key, one.Key, 0, one.Value))]);
+        [.. more.Select(tool => new Tool(tool.Id, tool.Name, tool.Megabytes << 20, Has.Contains(tool.Id), tool.Brings, versions.GetValueOrDefault(tool.Name)?.Select(one => new ToolVersion(one.Split(' ')[0], one)).ToArray())), .. Settings.Select(one => new Tool(one.Key, one.Key, 0, one.Value))]);
     public IWork UpdateTools(Target linux, IReadOnlyList<Tool> tools) { Done.Add("newer " + string.Join(" ", tools.Select(tool => tool.Id))); return Doing("tools", linux, ("install", 100, 3), ("try", 0, 1)); }
     public Task TurnOff(Target linux, string setting) { Settings[setting] = false; Done.Add("turn off " + setting); return Task.CompletedTask; }
     public Task<IReadOnlyList<LinuxProgram>> Programs(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<LinuxProgram>>(Some.Programs);

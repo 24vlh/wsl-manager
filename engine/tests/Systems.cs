@@ -31,18 +31,20 @@ internal static class Systems
             """;
         var files = new Dictionary<string, byte[]> { ["bootstrap-wsl.sh"] = Encoding.UTF8.GetBytes(stand.Replace("\r\n", "\n") + "\n"), ["system.sh"] = [] };
         var engine = isOnline ? new Engine(Path.Combine(cache, "data"), boxes) : new Engine(Path.Combine(cache, "data"), boxes) { ToolFiles = system => new Dictionary<string, byte[]>(files) { ["system.sh"] = Encoding.UTF8.GetBytes($"SYSTEM_ID={(system switch { Distro.Ubuntu => "ubuntu:26.04", Distro.Debian => "debian:13", _ => "centos:10" })}\nUSED='Grüße $1'\n") } };
-        // With the internet each system is there twice, because most of the time goes with waiting for servers.
-        var all = Enum.GetValues<Distro>().Where(system => system.ToString().Contains(only, StringComparison.OrdinalIgnoreCase)).SelectMany(system => isOnline ? (List<(Distro, bool)>)[(system, false), (system, true)] : [(system, false)]).ToArray();
-        // Both boxes of one system begin together and need the same download. The engine lets the second one wait for the first.
+        // With the internet each system is there three times, because most of the time goes with waiting for servers.
+        var all = Enum.GetValues<Distro>()
+            .SelectMany(system => isOnline ? (List<(Distro, string)>)[(system, ""), (system, "more tools"), (system, "chosen versions")] : [.. Images.Releases(system).Select((one, at) => (system, at == 0 ? "" : one.Id))])
+            .Where(one => $"{one.Item1}, {one.Item2}".Contains(only, StringComparison.OrdinalIgnoreCase)).ToArray();
+        // The boxes of one system begin together and need the same download. The engine lets the others wait for the first.
         await Parallel.ForEachAsync(all, new ParallelOptions { MaxDegreeOfParallelism = 6 }, async (one, _) =>
         {
-            var (system, isMore) = one;
+            var (system, what) = one;
             var said = new List<string>();
             void Is(string what, bool right, object? seen = null) { said.Add($"  {(right ? "good " : "WRONG")}  {what}{(right || seen is null ? "" : $"\n         {seen}")}"); if (!right) Interlocked.Increment(ref wrong); }
             var clock = Stopwatch.StartNew();
-            try { await (isMore ? More(engine, boxes, system, Is) : isOnline ? Online(engine, boxes, system, Is) : One(engine, boxes, system, Is)); }
+            try { await (what switch { "more tools" => More(engine, boxes, system, Is), "chosen versions" => Chosen(engine, boxes, system, Is), _ => isOnline ? Online(engine, boxes, system, Is) : One(engine, boxes, system, what, Is) }); }
             catch (Exception error) { Is("this system came to its end", false, error); }
-            lock (boxes) Console.WriteLine($"{system}{(isMore ? ", more tools" : "")}, {clock.Elapsed.TotalSeconds:0} s\n{string.Join("\n", said)}");
+            lock (boxes) Console.WriteLine($"{system}{(what.Length > 0 ? ", " + what : "")}, {clock.Elapsed.TotalSeconds:0} s\n{string.Join("\n", said)}");
         });
         return wrong;
     }
@@ -81,6 +83,49 @@ internal static class Systems
         Is("each one has its versions: " + string.Join(", ", waits.Programs.Take(3)), waits.Programs.Count == waits.Count && waits.Programs.All(one => one.New.Length > 0 && one.New != one.Old) && waits.Programs.Count(one => one.Old.Length > 0) > waits.Count / 2, string.Join("\n", waits.Programs.Where(one => one.New.Length == 0 || one.New == one.Old)));
         await Done(engine.Update(linux));
         Is("then nothing waits", (await engine.Updates(linux)).Count == 0, null);
+    }
+
+    /// <summary>Each tool in an older version that its maker offers, and the newest line of Node.js with it. An update must not leave the line.</summary>
+    private static async Task Chosen(Engine engine, Boxes boxes, Distro system, Action<string, bool, object?> Is)
+    {
+        string name = system + "-chosen";
+        async Task Done(Job job)
+        {
+            await engine.Run(job);
+            Is($"{job.Note.Kind}: {string.Join(", ", job.Progress().Steps.Select(step => $"{step.Id} {step.Seconds:0.0}"))} s", job.Note.State == JobState.Done, $"{job.Note.ProblemCode} {job.Note.ProblemDetail}");
+            if (job.Note.State != JobState.Done) throw new Exception(job.Note.Kind);
+        }
+        async Task<string> As(Target linux, string user, string script) { try { return (await boxes.Say(linux.Id, user, script, [], default)).Trim(); } catch (Problem problem) { return "exit " + problem.Facts.GetValueOrDefault("exit") + " " + problem.Detail; } }
+        await Done(engine.Install(system, name, Path.Combine(boxes.Root, name), "alex", AdminRight.Free));
+        var linux = Target.Of(boxes.Named(name));
+        LinuxTool[] offered = [.. (await engine.Tools(linux)).Concat(await engine.MoreTools(linux)).Where(tool => tool.Versions.Count > 0)];
+        Is("its makers offer: " + string.Join("; ", offered.Select(tool => $"{tool.Id} {string.Join(", ", tool.Versions.Select(one => one.Name))}")), offered.Length == Versions.Tools.Count && offered.Count(tool => tool.Versions.Count > 1) >= Versions.Tools.Count - 1, null);
+        // The oldest line of Node.js in one system, the newest in the others.
+        var chosen = offered.ToDictionary(tool => tool.Id, tool => (tool.Id == "node" && system != Distro.Debian ? tool.Versions[0] : tool.Versions[^1]).Id);
+        async Task<string> There()
+        {
+            var all = (await engine.Tools(linux)).Concat(await engine.MoreTools(linux)).Where(tool => chosen.ContainsKey(tool.Id)).ToArray();
+            return string.Join(", ", all.Where(tool => !tool.IsThere || !(tool.Version + ".").StartsWith(chosen[tool.Id] + ".", StringComparison.Ordinal)).Select(tool => $"{tool.Id} {tool.Version}, chosen {chosen[tool.Id]}"));
+        }
+        await Done(engine.AddTools(linux, [.. chosen.Keys], chosen));
+        string said = await There();
+        Is("each one is there in its version: " + string.Join(", ", chosen.Select(one => $"{one.Key} {one.Value}")), said.Length == 0, said);
+        string works = await As(linux, "alex", ". /etc/profile; cd; node --version; pnpm --version; tsc --version; NG_CLI_ANALYTICS=false ng version 2>&1 | grep -i 'angular cli\\|require'; nest --version; codex --version; pwsh --version; gh --version | head -1; claude --version");
+        Is("the login can start them: " + works.Replace("\n", " / "), works.Split('\n').Length == 9 && works.Contains("v" + chosen["node"] + ".") && !works.Contains("require", StringComparison.OrdinalIgnoreCase), null);
+        // Angular calls a Node.js that is younger than itself unsupported, although its package allows it. So it has to work.
+        string project = await As(linux, "alex", ". /etc/profile; cd; NG_CLI_ANALYTICS=false ng new shop --defaults --skip-install --skip-git >ng.log 2>&1 && test -f shop/angular.json && echo made || tail -5 ng.log");
+        Is("Angular makes a project with this Node.js", project == "made", project);
+        await Done(engine.UpdateTools(linux, [.. chosen.Keys]));
+        said = await There();
+        Is("after an update of the tools each one is on its line", said.Length == 0, said);
+        await Done(engine.Update(linux));
+        said = await There();
+        Is("after an update of the system, too", said.Length == 0, said);
+        Is("and then nothing waits", (await engine.Updates(linux)).Count == 0, string.Join("\n", (await engine.Updates(linux)).Programs));
+        await Done(engine.SetUp(linux, SetupLevel.Core, update: true));
+        said = await There();
+        Is("after the complete setup, too", said.Length == 0, said);
+        Is("the note can be read by everybody and written by root", await As(linux, "alex", "stat -c '%a %U' /etc/wsl-manager-versions") == "644 root", await As(linux, "alex", "cat /etc/wsl-manager-versions"));
     }
 
     /// <summary>The rest for developers: every other tool, the settings, a complete setup, Git with a signature, Android, the browsers for a project, and a new Linux with the volumes of an old one.</summary>
@@ -158,11 +203,11 @@ internal static class Systems
         foreach (string gone in (string[])[name, name + "-2"]) await Done(engine.Remove(Target.Of(boxes.Named(gone)), gone));
     }
 
-    private static async Task One(Engine engine, Boxes boxes, Distro system, Action<string, bool, object?> Is)
+    private static async Task One(Engine engine, Boxes boxes, Distro system, string release, Action<string, bool, object?> Is)
     {
-        string name = system.ToString(), folder = Path.Combine(boxes.Root, name);
+        string name = system + release, folder = Path.Combine(boxes.Root, name);
         async Task Done(Job job) { await engine.Run(job); Is($"{job.Note.Kind}: {string.Join(", ", job.Progress().Steps.Select(step => $"{step.Id} {step.Seconds:0.0}"))} s", job.Note.State == JobState.Done, $"{job.Note.ProblemCode} {job.Note.ProblemDetail}"); if (job.Note.State != JobState.Done) { await engine.GiveUp(job); throw new Exception("Without it nothing else can be tried."); } }
-        await Done(engine.Install(system, name, folder, "alex", AdminRight.Free));
+        await Done(engine.Install(system, name, folder, "alex", AdminRight.Free, release: release));
         var linux = Target.Of(boxes.Named(name));
         async Task<string> As(string user, string script, params string[] values) { try { return (await boxes.Say(linux.Id, user, script, values, default)).Trim(); } catch (Problem problem) { return "exit " + problem.Facts.GetValueOrDefault("exit") + " " + problem.Detail; } }
         async Task<Login> Alex() => (await engine.Access(linux)).Logins.Single(login => login.Name == "alex");
@@ -249,13 +294,18 @@ internal static class Systems
         await As("root", "mv /root/wsl.conf /etc/wsl.conf");
         Is("the usual login opens it", await As("", usual, "1000") == "alex", await As("", usual, "1000"));
         await As("root", "for d in /var/cache/apt/archives /var/cache/dnf/x/packages /var/cache/libdnf5/x/packages; do mkdir -p $d; echo old >$d/old.deb; echo old >$d/old.rpm; done");
-        var tools = await engine.Tools(linux);
-        Is("the script for tools runs as root for the login, with its files whole", tools is [{ Id: "git", IsThere: true, Version: "root Grüße $1" }, { Id: "node", IsThere: false, Bytes: 48_000_000, Version: "--have --user=alex --events" }], string.Join("\n", tools));
-        var adds = engine.AddTools(linux, ["git"]);
-        await engine.Run(adds);
-        Is("its end has a name", adds.Note is { State: JobState.Failed, ProblemCode: Problem.NoInternet }, adds.Note.State + " " + adds.Note.ProblemCode + " " + adds.Note.ProblemDetail);
-        Is("nothing of it stays in Linux", await As("root", "ls -d /run/wsl-manager.* 2>/dev/null; true") == "", null);
-        await engine.GiveUp(adds);
+        // The scripts for the tools are made for the newest version of each system.
+        if (release.Length > 0) Is("it has no tools for this version, and says so", await Refused(() => engine.Tools(linux)) == Problem.NoTools, null);
+        else
+        {
+            var tools = await engine.Tools(linux);
+            Is("the script for tools runs as root for the login, with its files whole", tools is [{ Id: "git", IsThere: true, Version: "root Grüße $1" }, { Id: "node", IsThere: false, Bytes: 48_000_000, Version: "--have --user=alex --events" }], string.Join("\n", tools));
+            var adds = engine.AddTools(linux, ["git"]);
+            await engine.Run(adds);
+            Is("its end has a name", adds.Note is { State: JobState.Failed, ProblemCode: Problem.NoInternet }, adds.Note.State + " " + adds.Note.ProblemCode + " " + adds.Note.ProblemDetail);
+            Is("nothing of it stays in Linux", await As("root", "ls -d /run/wsl-manager.* 2>/dev/null; true") == "", null);
+            await engine.GiveUp(adds);
+        }
         string ended = "";
         try { await engine.Updater(linux.Id, "stop", (_, _) => { }, default); } catch (Problem problem) { ended = $"{problem.Code}: {problem.Detail}"; }
         Is("the script for updates reaches its last line", ended == "", ended);

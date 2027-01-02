@@ -23,8 +23,22 @@ public sealed partial class Images
 
     private string Folder => Path.Combine(engine.Data, "Images");
 
+    /// <summary>
+    /// What can be installed, the recommended one first. They stand here and are not asked for, so the page also shows them without internet.
+    /// Of Debian and CentOS the lists of the publishers have only one. The days are those of the publishers: https://ubuntu.com/about/release-cycle, https://wiki.debian.org/LTS and https://www.centos.org/cl-vs-cs
+    /// </summary>
+    private static readonly Dictionary<Distro, LinuxRelease[]> All = new()
+    {
+        [Distro.Ubuntu] = [new("26.04", "26.04 LTS", new(2031, 5, 31)), new("24.04", "24.04 LTS", new(2029, 5, 31)), new("22.04", "22.04 LTS", new(2027, 5, 31))],
+        [Distro.Debian] = [new("13", "13", new(2030, 6, 30))],
+        [Distro.CentOS] = [new("10", "10", new(2030, 5, 31))]
+    };
+
+    /// <summary>One whose free updates have ended is no longer offered. The recommended one always is.</summary>
+    public static IReadOnlyList<LinuxRelease> Releases(Distro system) => [.. All[system].Where((one, at) => at == 0 || one.Until >= DateOnly.FromDateTime(DateTime.UtcNow))];
+
     /// <summary>Where the newest file of a system is, and its SHA-256.</summary>
-    public async Task<(string Address, string Sha256)> Find(Distro system, CancellationToken stop)
+    public async Task<(string Address, string Sha256)> Find(Distro system, string version, CancellationToken stop)
     {
         string list = await Text(system == Distro.CentOS ? OfCentOS : OfMicrosoft, stop).ConfigureAwait(false);
         if (system == Distro.CentOS)
@@ -32,7 +46,7 @@ public sealed partial class Images
             var newest = CentOSFile().Matches(list).OrderBy(match => match.Groups[2].Value, StringComparer.Ordinal).LastOrDefault() ?? throw new Problem(Problem.ImageDamaged, "The list of CentOS has no file");
             return (OfCentOS[..(OfCentOS.LastIndexOf('/') + 1)] + newest.Groups[2].Value, newest.Groups[1].Value.ToLowerInvariant());
         }
-        string name = system == Distro.Ubuntu ? "Ubuntu-26.04" : "Debian";
+        string name = system == Distro.Ubuntu ? "Ubuntu-" + (version.Length > 0 ? version : All[system][0].Id) : "Debian";
         try
         {
             using var all = JsonDocument.Parse(list);
@@ -46,11 +60,11 @@ public sealed partial class Images
     }
 
     /// <summary>How much an installation of this system downloads now. 0 while nobody can say it, for example without internet. Nothing waits for this.</summary>
-    public async Task<long> Size(Distro system, CancellationToken stop)
+    public async Task<long> Size(Distro system, string version, CancellationToken stop)
     {
         try
         {
-            var (address, sha) = await Find(system, stop).ConfigureAwait(false);
+            var (address, sha) = await Find(system, version, stop).ConfigureAwait(false);
             if (File.Exists(Path.Combine(Folder, sha + ".wsl"))) return new FileInfo(Path.Combine(Folder, sha + ".wsl")).Length;
             using var answer = await web.Ask(address, stop).ConfigureAwait(false);
             return answer.Content.Headers.ContentLength ?? 0;
@@ -59,11 +73,11 @@ public sealed partial class Images
     }
 
     /// <summary>The checked file of a system. One that is there already is checked again and used.</summary>
-    internal async Task<string> Get(Job job, Distro system, Action<string, string> learn, Action<long, long> progress, CancellationToken stop)
+    internal async Task<string> Get(Job job, Distro system, string version, Action<string, string> learn, Action<long, long> progress, CancellationToken stop)
     {
         for (int turn = 1; ; turn++)
         {
-            var (address, sha) = await Patiently(job, () => Find(system, stop), stop).ConfigureAwait(false);
+            var (address, sha) = await Patiently(job, () => Find(system, version, stop), stop).ConfigureAwait(false);
             learn("release", Path.GetFileName(address));
             string path = Path.Combine(Folder, sha + ".wsl");
             using var mine = await Alone(job, path, stop).ConfigureAwait(false);

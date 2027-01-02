@@ -130,7 +130,7 @@ public sealed partial class SampleManager : IManager
     {
         await Task.Yield();
         if (LookFails is { } wrong) throw wrong;
-        return new Pc([.. all.Select(row => row with { Last = LastOf(row.Name) })], Drives, new Proposal([Distro.Ubuntu, Distro.Debian, Distro.CentOS], "maria", newFolder ?? @"C:\Linux", all.Count == 0, Drives.Count > 1 ? folder : @"C:\Backups", Blocked, newFolder is not null), [.. unfinished.Where(work => work.Now.Kind is "check-backup" or "copy-backup" || work.Now.Kind == "go-back" && all.All(row => row.Linux.Id != work.Linux))]);
+        return new Pc([.. all.Select(row => row with { Last = LastOf(row.Name) })], Drives, new Proposal([Distro.Ubuntu, Distro.Debian, Distro.CentOS], "maria", newFolder ?? @"C:\Linux", all.Count == 0, Drives.Count > 1 ? folder : @"C:\Backups", Blocked, newFolder is not null, Releases), [.. unfinished.Where(work => work.Now.Kind is "check-backup" or "copy-backup" || work.Now.Kind == "go-back" && all.All(row => row.Linux.Id != work.Linux))]);
     }
 
     public BackupPlan? PlanOf(string name) => all.First(row => row.Name == name).Plan;
@@ -139,6 +139,7 @@ public sealed partial class SampleManager : IManager
     private LinuxRow Row(Target linux) => all.First(row => row.Linux.Id == linux.Id);
     public Task<LinuxUse> Uses(Target linux, CancellationToken stop) => Task.FromResult(Running.GetValueOrDefault(linux.Name, LinuxUse.None));
 
+    private static readonly Dictionary<Distro, IReadOnlyList<Release>> Releases = new() { [Distro.Ubuntu] = [new("26.04", "26.04 LTS", 2031), new("24.04", "24.04 LTS", 2029, HasTools: false), new("22.04", "22.04 LTS", 2027, HasTools: false)], [Distro.Debian] = [new("13", "13", 2030)], [Distro.CentOS] = [new("10", "10", 2030)] };
     private string folder = @"D:\Linux";
     /// <summary>A drive with backups that is not connected.</summary>
     public string Away = "none";
@@ -193,7 +194,7 @@ public sealed partial class SampleManager : IManager
     ]);
 
     public Task<FolderName> FreeName(Target linux, FolderName seen, CancellationToken stop) { Done.Add("free " + seen.Folder); return Task.FromResult(seen with { State = "free", Removable = false }); }
-    public Task<long> Download(Distro system, CancellationToken stop) => Task.FromResult(system switch { Distro.Ubuntu => 399L << 20, Distro.Debian => 85L << 20, _ => 685L << 20 });
+    public Task<long> Download(Distro system, string release, CancellationToken stop) => Task.FromResult(release switch { "24.04" => 348L << 20, "22.04" => 325L << 20, _ => system switch { Distro.Ubuntu => 399L << 20, Distro.Debian => 85L << 20, _ => 685L << 20 } });
     public void Watch(Func<bool> isSeen) { }
     public bool OpensAgain => true;
     public Task TakeBack(Target linux) => Refused is { } why ? Task.FromException(why) : Task.CompletedTask;
@@ -229,7 +230,7 @@ public sealed partial class SampleManager : IManager
     /// <summary>An installation that was cut off while it created the Linux.</summary>
     public SampleManager CutOff()
     {
-        var work = Installing(new Wish(Distro.Ubuntu, "Ubuntu", @"C:\Linux", "maria", false));
+        var work = Installing(new Wish(Distro.Ubuntu, "Ubuntu", @"C:\Linux\Ubuntu", "maria", false));
         work.Set("wsl", StepState.Done); work.Set("download", StepState.Done, 1); work.Set("create", StepState.Stopped);
         unfinished.Add(work);
         return this;
@@ -243,7 +244,7 @@ public sealed partial class SampleManager : IManager
         if (isFirst) First(made.Id);
     }) { Left = TimeSpan.FromSeconds(110), AsksPassword = wish.AsksPassword };
 
-    public IWork Install(Wish wish) => Installing(wish);
+    public IWork Install(Wish wish) { Done.Add($"install {wish.System} {wish.Release}"); return Installing(wish); }
     public IWork Backup(Target linux, LinuxUse seen, string remark = "")
     {
         if (StartsLater && seen.Yes.Split(' ').Length == 3)
@@ -270,8 +271,9 @@ public sealed partial class SampleManager : IManager
     // ---- What the other screens ask and order
     public Task<Room> Room(Target linux, CancellationToken stop) => Task.FromResult(new Room(Row(linux).Bytes, 6L << 30, 1L << 30));
     public Task<IBackupFiles> FilesIn(Saved backup, CancellationToken stop) => Task.FromResult<IBackupFiles>(new SampleFiles());
+    public bool Comes14 { get; set; }
     public Task<IReadOnlyList<Tool>> Tools(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<Tool>>(
-        [new("git", "Git", 0, IsThere: true), new("node", "Node.js 24", 48L << 20), new("python", "Python 3.14", 96L << 20), new("podman", "Podman", 210L << 20), new("build", "GCC and make", 260L << 20)]);
+        [new("git", "Git", 0, IsThere: true), new("node", "Node.js", 48L << 20, Versions: [new("26", "26 LTS"), new("24", "24 LTS"), new("22", "22 LTS")]), new("python", "Python", 96L << 20, Versions: [new("3.14", "3.14")]), new("podman", "Podman", 210L << 20, Versions: [new("5.4", "5.4")]), new("build", "GCC and make", 260L << 20, Versions: [new("14.2", "14.2")], IsComing: Comes14)]);
     public Task<WindowsPart> Windows(CancellationToken stop) => Task.FromResult(new WindowsPart("3.0.4", "3.0.5",
     [
         .. all.Where(row => Running.ContainsKey(row.Name)).Select(row => new Ending(row.Linux, "", Running[row.Name])),
@@ -391,7 +393,7 @@ public sealed partial class SampleManager : IManager
     public LinuxUpdates Waiting = new(31, 84L << 20, Some.Updates);
     public Task<LinuxUpdates> Updates(Target linux, CancellationToken stop) => Task.FromResult(Waiting);
     public IWork Update(Target linux) { Waiting = new(0, 0, []); return Doing("update", linux, ("load", 100, 3), ("install", 100, 3), ("try", 0, 1)); }
-    public IWork AddTools(Target linux, IReadOnlyList<Tool> tools) => Doing("tools", linux, ("install", 100, 4), ("try", 0, 1));
+    public IWork AddTools(Target linux, IReadOnlyList<Tool> tools) { Done.Add("add " + string.Join(" ", tools.Select(tool => tool.Chosen.Length > 0 ? $"{tool.Id}={tool.Chosen}" : tool.Id))); return Doing("tools", linux, ("install", 100, 4), ("try", 0, 1)); }
     public IWork Repair(Target linux, Problem cause) => cause.Code == Problem.FirstGeneration ? Doing("convert", linux, ("convert", 0, 1), ("try", 0, 1)) : new SampleWork(this, "repair", linux.Name, linux.Id, linux.Folder, "maria", [("end", 0, 1), ("try", 0, 1)], _ => { Done.Add("repair " + linux.Name); Change(linux, row => row with { Now = RowNow.Ready, Cause = null }); });
     public bool TellsWhenClosed { get; set; }
     public Task TellWhenClosed() { TellsWhenClosed = true; Done.Add("tell in Windows"); return Task.CompletedTask; }
@@ -528,8 +530,9 @@ public sealed partial class SampleManager : IManager
 }
 
 /// <summary>Work that only passes the time. Each step takes some seconds, and one with an amount says how far it is.</summary>
-internal sealed class SampleWork(SampleManager manager, string kind, string name, Guid linux, string folder, string user, (string Id, double Bytes, double Seconds)[] steps, Action<SampleWork> done) : IWork
+internal sealed class SampleWork(SampleManager manager, string kind, string name, Guid linux, string folder, string user, (string Id, double Bytes, double Seconds)[] steps, Action<SampleWork> done) : IWork, IHasRelease
 {
+    public string Release => "26.04 LTS";
     private readonly StepProgress[] now = [.. steps.Select(step => new StepProgress(step.Id, StepState.Waiting, 0, step.Bytes))];
 
     /// <summary>The code with which the first step is refused.</summary>

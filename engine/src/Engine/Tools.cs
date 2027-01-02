@@ -14,6 +14,8 @@ public sealed record LinuxTool(string Id, bool IsThere, long Bytes, string Versi
 {
     /// <summary>Other tools that are missing too and come along, because this one needs them.</summary>
     public IReadOnlyList<string> Brings { get; init; } = [];
+    /// <summary>For a missing one: the versions that can be chosen, the recommended one first. Empty when there is only one or nobody can say it now.</summary>
+    public IReadOnlyList<ToolVersion> Versions { get; init; } = [];
 }
 
 /// <summary>How much a Linux is set up as a whole. Each one holds what the one before it has.</summary>
@@ -74,26 +76,52 @@ public sealed partial class Engine
     {
         var linux = Known(target);
         var found = new Dictionary<string, LinuxTool>();
-        await Tool(linux.Id, [word], said =>
+        var system = await Tool(linux.Id, [word], said =>
         {
             if (said.State is "there" or "missing" && names.Contains(said.Step))
                 found[said.Step] = new(said.Step, said.State == "there", Math.Max(0, said.Amount), said.Message) { Brings = said.State == "there" ? [] : said.Code.Split(',', StringSplitOptions.RemoveEmptyEntries) };
         }, stop).ConfigureAwait(false);
         if (found.Count == 0) throw new Problem(Problem.LinuxFailed, "It named no tool");
-        return [.. names.Where(found.ContainsKey).Select(name => found[name])];
+        // Each maker is asked at the same time, and only for what is missing. Who does not answer soon is left out.
+        using var soon = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        soon.CancelAfter(VersionPatience);
+        var all = names.Where(found.ContainsKey).Select(async name =>
+        {
+            var tool = found[name];
+            if (tool.IsThere) return tool;
+            try { return tool with { Versions = await versions.Of(name, system, soon.Token).WaitAsync(soon.Token).ConfigureAwait(false) }; }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return tool; }
+        });
+        return await Task.WhenAll(all).ConfigureAwait(false);
     }
 
+    /// <summary>How long the page of the tools waits for what their makers say about versions.</summary>
+    public TimeSpan VersionPatience { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>The scripts for the tools are made for one version of each system. The others can be installed, but get no tools from here.</summary>
+    public bool HasTools(Distro system, string release) => Made(ToolFiles(system), "ID") == $"{system.ToString().ToLowerInvariant()}:{release}";
+
     /// <summary>Add tools to a Linux, or turn a setting on. What is there already stays as it is.</summary>
-    public Job AddTools(Target target, IReadOnlyList<string> tools) => Tools(target, tools, "");
+    /// <param name="chosen">The versions that a person chose, by the tool: <see cref="ToolVersion.Id"/>. Each later update stays on them. A tool without one takes the newest.</param>
+    public Job AddTools(Target target, IReadOnlyList<string> tools, IReadOnlyDictionary<string, string>? chosen = null)
+    {
+        foreach (var (tool, version) in chosen ?? new Dictionary<string, string>())
+            if (!tools.Contains(tool) || !Versions.Tools.Contains(tool) || !VersionId().IsMatch(version)) throw new ArgumentException($"No such version: {tool} {version}", nameof(chosen));
+        return Tools(target, tools, "", chosen);
+    }
 
     /// <summary>Bring tools to their newest version. One that is missing comes too.</summary>
     public Job UpdateTools(Target target, IReadOnlyList<string> tools) => Tools(target, tools, "1");
 
-    private Job Tools(Target target, IReadOnlyList<string> tools, string update)
+    private Job Tools(Target target, IReadOnlyList<string> tools, string update, IReadOnlyDictionary<string, string>? chosen = null)
     {
         if (tools.Count == 0 || tools.Except(AllTools).Any()) throw new ArgumentException("No such tool: " + string.Join(", ", tools), nameof(tools));
-        return Add("tools", [.. Of(Known(target)), ("tools", string.Join(',', AllTools.Intersect(tools))), ("update", update)]);
+        return Add("tools", [.. Of(Known(target)), ("tools", string.Join(',', AllTools.Intersect(tools))), ("update", update),
+            // Of each one that is added, so a choice from before doesn't count for a tool that the person now takes as it comes.
+            ("versions", update.Length > 0 ? "" : string.Join(',', AllTools.Intersect(tools).Where(Versions.Tools.Contains).Select(tool => $"{tool}={chosen?.GetValueOrDefault(tool)}")))]);
     }
+
+    [GeneratedRegex(@"^[0-9]{1,6}(\.[0-9]{1,6}){0,2}\z")] private static partial Regex VersionId();
 
     /// <summary>Turn one of the two settings off again.</summary>
     public async Task TurnOff(Target target, string setting, CancellationToken stop = default)
@@ -140,15 +168,17 @@ public sealed partial class Engine
     internal sealed record ToolSaid(string Step, string State, long Amount, long Total, string Code, string Message);
 
     /// <summary>Run the script of "wsl" with these words. Everything that it can end with is a problem that the person understands.</summary>
-    internal async Task Tool(Guid id, string[] words, Action<ToolSaid> hears, CancellationToken stop)
+    /// <returns>Which system it is.</returns>
+    internal async Task<Distro> Tool(Guid id, string[] words, Action<ToolSaid> hears, CancellationToken stop)
     {
         // The login decides nothing here but whose the tools of a person are, so it is the one that opens this Linux.
-        string[] who = (await Ask(id, "", "id -un; . /etc/os-release; echo \"$ID:${VERSION_ID:-}\"; echo \"${PRETTY_NAME:-$ID}\"", [], stop).ConfigureAwait(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (who is not [var user, var system, var called, ..]) throw new Problem(Problem.LinuxFailed, "It doesn't say its system");
+        string[] who = (await Ask(id, "", "id -un; . /etc/os-release; echo \"$ID:${VERSION_ID:-}\"; echo \"${PRETTY_NAME:-$ID}\"; cat /etc/wsl-manager-versions 2>/dev/null || true", [], stop).ConfigureAwait(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (who is not [var user, var system, var called, .. var held]) throw new Problem(Problem.LinuxFailed, "It doesn't say its system");
         if (user == "root" && words[0].StartsWith("--access=", StringComparison.Ordinal)) throw new Problem(Problem.NeedsLogin);
         // The scripts are made for one version of each system. Another one has other names for the same things.
-        var files = Enum.GetValues<Distro>().Select(ToolFiles).FirstOrDefault(files => Made(files, "ID") == system);
+        var (own, files) = Enum.GetValues<Distro>().Select(one => (one, ToolFiles(one))).FirstOrDefault(one => Made(one.Item2, "ID") == system);
         if (files is null) throw new Problem(Problem.NoTools, system, ("system", called), ("systems", string.Join(", ", Enum.GetValues<Distro>().Select(one => Made(ToolFiles(one), "NAME")).Where(one => one.Length > 0).Distinct())));
+        files = Held(files, held);
         ToolSaid? last = null;
         List<string> wrong = [], said = [];
         string end = "";
@@ -169,6 +199,27 @@ public sealed partial class Engine
         }
         await Talk(id, "root", Packed(files, "tools.sh"), [.. words, "--user=" + user], Line, stop).ConfigureAwait(false);
         Ended(end, wrong.Count > 0 ? string.Join("\n", wrong) : string.Join("\n", [last?.Message ?? "", .. said]).Trim());
+        return own;
+    }
+
+    /// <summary>
+    /// The files with the versions that were chosen for this Linux, as hold.sh noted them. Without a note they go as they are.
+    /// The scripts of "wsl" know only the newest version. So their order to pnpm gets the line here, and versions.sh stands behind what is different about the system and gives the other tools their source.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, byte[]> Held(IReadOnlyDictionary<string, byte[]> files, IReadOnlyList<string> note)
+    {
+        var lines = note.Select(line => line.Split('=')).Where(line => line.Length == 2 && Versions.Tools.Contains(line[0]) && VersionId().IsMatch(line[1])).ToDictionary(line => line[0], line => line[1]);
+        if (lines.Count == 0) return files;
+        string script = Encoding.UTF8.GetString(files["bootstrap-wsl.sh"]);
+        foreach (var (tool, name) in Versions.AtNpm)
+            if (lines.TryGetValue(tool, out string? line))
+                script = tool == "pnpm"
+                    // Corepack remembers the version for each login, and one that never had any takes the newest. With a Node.js that has no Corepack any more, "pnpm" answers before a version was ordered, so its number counts.
+                    ? script.Replace("! pnpm --version >/dev/null 2>&1", $"[[ $(pnpm --version 2>/dev/null). != {line}.* || $(su - \"$user\" -c 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version' 2>/dev/null). != {line}.* ]]").Replace("! $update || run_node su - \"$user\"", "run_node su - \"$user\"").Replace("pnpm@latest", "pnpm@" + line)
+                    : Regex.Replace(script, $@"(?m)^( *run_node pnpm add -g (?:\S+ )*){Regex.Escape(name)}(?= |\r?$)", $"$1{name}@{line}");
+        script = script.Replace("pnpm add -g \"${node_packages[$tool]}\"", "pnpm add -g \"${node_packages[$tool]}${lines[$tool]:+@${lines[$tool]}}\"");
+        string system = Encoding.UTF8.GetString(files["system.sh"]) + $"\ndeclare -A lines=({string.Join(' ', lines.Select(line => $"[{line.Key}]={line.Value}"))})\n" + Text("versions.sh");
+        return new Dictionary<string, byte[]>(files) { ["bootstrap-wsl.sh"] = Encoding.UTF8.GetBytes(script), ["system.sh"] = Encoding.UTF8.GetBytes(system) };
     }
 
     /// <summary>For which system the files are, as they say themselves: "ID" as Linux says it, and "NAME" for a person.</summary>
@@ -219,6 +270,7 @@ internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note
             Same(Old);
             // One from before may still work, because Linux doesn't end with this app.
             await Quiet().ConfigureAwait(false);
+            if (this["versions"].Length > 0) await Engine.Ask(Old.Id, "root", Engine.Script("hold.sh"), this["versions"].Split(','), stop).ConfigureAwait(false);
             var asked = stop.Register(() => _ = Quiet());
             try
             {
@@ -243,10 +295,28 @@ internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note
         {
             // The settings of WSL count from the next start of this Linux, so until then a check would call them wrong. The script has checked everything else at its end.
             if (IsWhole) Learn("again", (await Engine.Ask(Old.Id, "root", "[ -d /run/systemd/system ] || echo again", [], stop).ConfigureAwait(false)).Trim());
-            else await Engine.Tool(Old.Id, [What, "--verify"], _ => { }, stop).ConfigureAwait(false);
+            else
+            {
+                await Engine.Tool(Old.Id, [What, "--verify"], _ => { }, stop).ConfigureAwait(false);
+                await Chosen(stop).ConfigureAwait(false);
+            }
             Learn("tried", "1");
         }, _ => Task.FromResult(this["tried"] == "1"))
     ];
+
+    /// <summary>A tool that works can still be another version than the one that the person chose.</summary>
+    private async Task Chosen(CancellationToken stop)
+    {
+        var chosen = this["versions"].Split(',').Select(one => one.Split('=')).Where(one => one.Length == 2 && one[1].Length > 0).ToDictionary(one => one[0], one => one[1]);
+        if (chosen.Count == 0) return;
+        List<string> wrong = [];
+        await Engine.Tool(Old.Id, ["--have=" + string.Join(',', chosen.Keys)], said =>
+        {
+            if (said.State is "there" or "missing" && chosen.TryGetValue(said.Step, out string? line) && !(said.State == "there" && (said.Message + ".").StartsWith(line + ".", StringComparison.Ordinal)))
+                wrong.Add($"{said.Step} {said.Message}, chosen {line}");
+        }, stop).ConfigureAwait(false);
+        if (wrong.Count > 0) throw new Problem(Problem.NotProved, string.Join("\n", wrong));
+    }
 
     protected override IReadOnlyList<string> Tells => ["again"];
 

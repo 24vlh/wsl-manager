@@ -22,7 +22,7 @@ internal sealed class Developers(MainWindow window, IManager manager)
     {
         var (ticks, add) = Ticks(tools, chosen => Follow(row, manager.AddTools(row.Target, chosen)));
         LineButton To(string glyph, string words, Func<SidePanel, Task> go) => new(new Command(Lang.Say("dev." + words), () => go(panel), glyph), Lang.Say($"dev.{words}.why"));
-        panel.Body = new Stack([Words.Body(Lang.Say("tools.lead")), .. ticks, .. tools.Where(tool => tool.IsThere).Select(There), Words.Section(Lang.Say("dev.more")),
+        panel.Body = new Stack([Words.Body(Lang.Say("tools.lead")), .. tools.Where(tool => tool.IsComing).Select(Coming), .. ticks, .. tools.Where(tool => tool.IsThere).Select(There), Words.Section(Lang.Say("dev.more")),
             To("code", "tools", panel => More(row, tools, panel)), To("checklist", "setup", panel => Setup(row, panel)), To("contents", "programs", panel => Programs(row, panel)),
             Words.Section(Lang.Say("dev.accounts")), To("signature", "git", panel => Git(row, panel)), To("signIn", "github", panel => GitHub(row, panel)), To("agentEndpoint", "codex", panel => Codex(row, panel)),
             Words.Section(Lang.Say("dev.projects")), To("globe", "browsers", panel => BrowserTests(row, panel)), To("phone", "android", panel => Android(row, panel))]);
@@ -37,25 +37,39 @@ internal sealed class Developers(MainWindow window, IManager manager)
         return Task.CompletedTask;
     }
 
+    // The person left and came back while work went on. Without this line nobody knows what is being installed.
+    private static ProgressStep Coming(Tool tool) => new(tool.Name, Jsy.Desktop.StepState.Running) { Message = Lang.Say("tools.coming") };
     private static PanelLine There(Tool tool) => new("check", tool.Name, Lang.Say("tools.there"));
     // Without internet nobody can say it, and some tools don't say it at all. "0 B" would be wrong.
     private static string Size(long bytes) => bytes > 0 ? Lang.Size(bytes) : "";
 
+    // One version stands there as text. Several are a choice, and the recommended one is chosen.
+    private static object? Version(Tool tool)
+    {
+        if (tool.Versions is not { Count: > 0 } all) return null;
+        if (all.Count == 1) return all[0].Name;
+        var choice = new ComboBox { ItemsSource = all, SelectedIndex = 0, DisplayMemberPath = nameof(ToolVersion.Name) };
+        AutomationProperties.SetName(choice, Lang.Say("tools.version", tool.Name));
+        return choice;
+    }
+
     /// <summary>A tick box for each tool that is missing, and the button that adds the ticked ones.</summary>
     private static (IReadOnlyList<UIElement> Lines, Command Add) Ticks(IReadOnlyList<Tool> tools, Func<IReadOnlyList<Tool>, Task> go)
     {
-        var ticks = tools.Where(tool => !tool.IsThere).Select(tool =>
+        var ticks = tools.Where(tool => !tool.IsThere && !tool.IsComing).Select(tool =>
         {
             string why = Lang.Say("tools." + tool.Id, Size(tool.Bytes)).TrimEnd();
-            return (Tick: Choice.Tick(tool.Name, tool.Brings is { Count: > 0 } others ? why + " " + Lang.Say("tools.brings", string.Join(", ", others)) : why), Tool: tool);
+            return (Tick: Choice.Tick(tool.Name, tool.Brings is { Count: > 0 } others ? why + " " + Lang.Say("tools.brings", string.Join(", ", others)) : why), Tool: tool, Version: Version(tool));
         }).ToArray();
-        Tool[] Chosen() => [.. ticks.Where(line => line.Tick.IsChecked == true).Select(line => line.Tool)];
+        Tool[] Chosen() => [.. ticks.Where(line => line.Tick.IsChecked == true).Select(line => line.Tool with { Chosen = ((line.Version as ComboBox)?.SelectedItem as ToolVersion)?.Id ?? "" })];
+        // Only one work at a time changes what is installed.
+        bool isBusy = tools.Any(tool => tool.IsComing);
         string Go() => Chosen() is { Length: > 0 } chosen ? Lang.Count(chosen.All(tool => tool.Bytes > 0) ? "tools.go" : "tools.go.unsized", chosen.Length, Size(chosen.Sum(tool => tool.Bytes))) : Lang.Say("tools.go.none");
         var add = new Command(Go(), () => go(Chosen()), "add");
-        void Draw() => (add.Words, add.Off) = (Go(), Chosen().Length > 0 ? null : Lang.Say("tools.none"));
-        foreach (var (tick, _) in ticks) { tick.Checked += (_, _) => Draw(); tick.Unchecked += (_, _) => Draw(); }
+        void Draw() => (add.Words, add.Off) = (Go(), isBusy ? Lang.Say("tools.wait") : Chosen().Length > 0 ? null : Lang.Say("tools.none"));
+        foreach (var (tick, _, _) in ticks) { tick.Checked += (_, _) => Draw(); tick.Unchecked += (_, _) => Draw(); }
         Draw();
-        return ([.. ticks.Select(line => new PanelLine(line.Tick))], add);
+        return ([.. ticks.Select(line => new PanelLine(line.Tick, line.Version))], add);
     }
 
     private static AskedPanel Panel(LinuxRow row, string words, SidePanel back) => new() { Title = Lang.Say($"dev.{words}.title", row.Name), Detail = row.System, Previous = back };
@@ -80,7 +94,7 @@ internal sealed class Developers(MainWindow window, IManager manager)
             await More(row, usual, panel);
             panel.Say(window, Outcome.Verified, Lang.Say($"dev.{tool.Id}.off"));
         }).Button());
-        panel.Body = new Stack([.. ticks.Count > 0 ? [Words.Body(Lang.Say("dev.tools.lead"))] : (UIElement[])[], .. ticks,
+        panel.Body = new Stack([.. ticks.Count > 0 ? [Words.Body(Lang.Say("dev.tools.lead"))] : (UIElement[])[], .. tools.Where(tool => tool.IsComing).Select(Coming), .. ticks,
             Words.Section(Lang.Say("dev.tools.settings")), .. all.Where(tool => Engine.ToolSettings.Contains(tool.Id)).Select(Setting),
             .. there.Length > 0 ? [Words.Section(Lang.Say("dev.tools.there")), .. tools.Where(tool => tool.IsThere).Select(There), Words.Small(Lang.Say("dev.tools.update.why"))] : (UIElement[])[]]);
         add.IsHidden = ticks.Count == 0;

@@ -42,8 +42,10 @@ internal static class FirstPages
     {
         var steps = new Instructions();
         for (int step = 1; step <= 4; step++) steps.Add(Lang.Say($"blocked.{what}.{step}"), Lang.Say($"blocked.{what}.{step}.why"));
-        return new Stack(new PageTitle(Lang.Say($"blocked.{what}.title"), Lang.Say($"blocked.{what}.lead")), steps,
-            new Cluster(new Command(Lang.Say("blocked.again"), look, "refresh").Button(Look.Main), new Command(Lang.Say("blocked.help"), () => AppShell.Current?.ShowHelp("start")).Button(Look.Quiet)));
+        // The setting itself is the first thing that a person reads.
+        var answer = new ResultHeader();
+        answer.Show(Answer.Partly, Lang.Say($"blocked.{what}.title"), Lang.Say($"blocked.{what}.lead"), new Command(Lang.Say("blocked.again"), look, "refresh"), new Command(Lang.Say("blocked.help"), () => AppShell.Current?.ShowHelp("start")), Lang.Say($"blocked.{what}.names"));
+        return new Stack(answer, Words.Section(Lang.Say("blocked.how")), steps);
     }
 
     /// <param name="opens">Windows opens the app again by itself.</param>
@@ -58,7 +60,7 @@ internal static class FirstPages
     public static UIElement Password(string name, string user, Func<Task<bool>> choose, Action done)
     {
         var said = new Notice { Outcome = Outcome.Warning, Message = Lang.Say("password.not"), Visibility = Visibility.Collapsed };
-        var steps = new Instructions().Add(Lang.Say("password.1", name), Lang.Say("password.1.why")).Add(Lang.Say("password.2"), Lang.Say("password.2.why")).Add(Lang.Say("password.3"), Lang.Say("password.3.why"));
+        var steps = new Instructions().Add(Lang.Say("password.1", name), Lang.Say("password.1.why")).Add(Lang.Say("password.2"), Lang.Say("password.2.why")).Add(Lang.Say("password.3"), Lang.Say("password.3.why")).Add(Lang.Say("password.4", name), Lang.Say("password.4.why", name));
         var open = new Command(Lang.Say("password.open", name), async () =>
         {
             if (await choose()) done();

@@ -14,7 +14,7 @@ internal sealed class RebuildPanel : AskedPanel
 
     public RebuildPanel(LinuxRow row) => (this.row, Title, Detail) = (row, Lang.Say("rebuild.title", row.Name), row.System);
 
-    public void Fill(Pc pc, LinuxData data, Func<Distro, Task<long>> download, Func<Wish, LinuxData, Task> go)
+    public void Fill(Pc pc, LinuxData data, Func<Distro, string, Task<long>> download, Func<Wish, LinuxData, Task> go)
     {
         var systems = pc.Proposal.Systems;
         // The same system as now, when the app offers it. Most people want a clean one and no other one.
@@ -57,7 +57,7 @@ internal sealed class RebuildPanel : AskedPanel
         async Task Measure()
         {
             var asked = system;
-            long bytes = await download(asked);
+            long bytes = await download(asked, "");
             if (asked != system) return;
             size.Text = bytes > 0 ? Lang.Say("new.download", Lang.Size(bytes)) : "";
             size.Visibility = bytes > 0 ? Visibility.Visible : Visibility.Collapsed;
