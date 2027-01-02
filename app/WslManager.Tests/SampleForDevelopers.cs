@@ -79,7 +79,9 @@ public sealed partial class SampleManager
     // ---- Projects
 
     public List<WebProject> Web { get; } = [new(Home + "/shop", "shop", "1.58.0"), new(Home + "/blog", "blog", "")];
-    public Task<IReadOnlyList<WebProject>> Projects(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<WebProject>>([.. Web]);
+    /// <summary>Whether Node.js and pnpm are in every Linux. A project for browser tests needs both.</summary>
+    public bool HasNode = true;
+    public Task<IReadOnlyList<WebProject>> Projects(Target linux, CancellationToken stop) => !HasNode ? Task.FromException<IReadOnlyList<WebProject>>(new Problem(Problem.ToolMissing, "", ("name", linux.Name), ("tool", "pnpm"))) : Task.FromResult<IReadOnlyList<WebProject>>([.. Web]);
     public IWork AddBrowserTests(Target linux, string project, bool all) { Done.Add($"browsers for {project}{(all ? ", all" : "")}"); return Doing("browser-tests", linux, ("install", 100, 3), ("try", 0, 1)); }
     public AndroidTools Sdk { get; set; } = new(false, "", "", "");
     public Task<AndroidTools> Android(Target linux, CancellationToken stop) => Task.FromResult(Sdk);

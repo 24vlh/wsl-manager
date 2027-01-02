@@ -13,7 +13,8 @@ internal sealed class WorkPanel : SidePanel
     /// <param name="next">What the person does next when it is done.</param>
     /// <param name="besides">What the person has to know beside the work, for example what isn't in the backup.</param>
     /// <param name="restart">Restarts Windows, when the work or its last part waits for that.</param>
-    public WorkPanel(IWork work, ShownJob job, Func<Task> restart, string detail = "", Command? next = null, UIElement? besides = null)
+    /// <param name="discard">Takes the work back, with the large file that it kept.</param>
+    public WorkPanel(IWork work, ShownJob job, Func<Task> restart, Func<Task> discard, string detail = "", Command? next = null, UIElement? besides = null)
     {
         (Work, Detail) = (work, detail);
         var view = new JobView(job) { DoneAction = next?.Button(), SaysState = false }; // The title says it.
@@ -24,7 +25,10 @@ internal sealed class WorkPanel : SidePanel
         // Nothing restarts Windows but this button. Whoever leaves it does that when it suits them.
         var again = new Command(Lang.Say("restart.now"), restart, "restart");
         var waits = new LineButton(again, Lang.Say("restart.note"));
-        Body = new Stack(besides is null ? [view, refused, waits, meanwhile] : [view, refused, waits, besides, meanwhile]);
+        // A stopped check keeps the file, so that the next try only reads it. It can be very large.
+        var drop = new Command(Lang.Say("work.kept.drop"), discard, "delete");
+        var kept = new LineButton(drop, "");
+        Body = new Stack(besides is null ? [view, refused, waits, kept, meanwhile] : [view, refused, waits, kept, besides, meanwhile]);
         var stop = view.StopButton();
         bool? runs = null;
         // After the end nothing is left to stop. The result has its own button.
@@ -36,6 +40,9 @@ internal sealed class WorkPanel : SidePanel
             // The line follows its command, also when the panel comes back after the help.
             allow.IsHidden = job.IsActive || job.Error is not WorkFailed { Cause: { Code: Problem.AccessRefused } cause } || cause.Facts.ContainsKey("own");
             again.IsHidden = job.IsActive || !(job.Error is WorkFailed { Cause.Code: Problem.RestartNeeded } || work.Now.Result?.GetValueOrDefault("restart") is { Length: > 0 });
+            long size = job.IsActive || job.State == Jsy.Desktop.JobState.Waiting || !work.Now.CanGiveUp ? 0 : work.Kept;
+            drop.IsHidden = size == 0;
+            if (size > 0) kept.Detail = Lang.Say("work.kept", Lang.Size(size));
             if (runs == (job.IsActive || job.State == Jsy.Desktop.JobState.Waiting)) return;
             runs = !(runs ?? false);
             SetButtons(runs.Value ? [stop] : []);

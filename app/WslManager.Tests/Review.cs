@@ -33,10 +33,7 @@ internal static class Review
     private static readonly string[] InColour = ["ListCalm", "Details", "Settings"];
     private static string Called(Accent colour) => colour.ToString().ToLowerInvariant();
 
-    // A menu may close when the colours change, so these screens are opened again for each look.
     private static readonly string[] Menus = ["More", "AllMenu", "BackupMenu"];
-    // Settings names the look and the colour when it opens.
-    private static readonly string[] Again = [.. Menus, "Settings"];
     // As high as beside another window on a usual screen. A menu has room then, because only the window is in the picture.
     private const double Tall = 900, TallMenu = 960;
 
@@ -57,65 +54,49 @@ internal static class Review
                     (Appearance Look, string Name, Accent? Colour)[] looks = [.. (isInEveryLook ? Offered : Offered[..1]).Select(look => (look.Look, look.Name, (Accent?)null))];
                     if (size == "wide" && language == Lang.Known[0] && InColour.Contains(name))
                         looks = [.. looks, .. Colours[1..].SelectMany(colour => Offered.Where(look => look.Look is Appearance.Light or Appearance.Dark).Select(look => (look.Look, look.Name, (Accent?)colour)))];
-                    // A window that opens has a minute, and one with every colour needs longer.
-                    foreach (var together in looks.Chunk(Again.Contains(name) ? 1 : 5))
+                    // The library gives one opening of a screen 30 seconds, whatever happens in it. So every look has an opening of its own, and a busy PC can't use up the time of five of them.
+                    foreach (var (look, called, colour) in looks)
                     {
                         app.LanguageCode = language;
-                        List<(string Key, Int32Rect Cut)> taken = [];
-#if !IN_WINE
-                        string Whole(string key) => Path.Combine(folder, key + ".whole.png");
-#endif
-                        // The library opens the screen, checks it and photographs it as it is left here. The looks before the last one are done meanwhile, in the same open window.
+                        string key = string.Join("-", new[] { name, size, called, language, colour is { } one ? Called(one) : null }.OfType<string>().Except(["wide", "light", "en"]));
+                        Int32Rect? taken = null;
+                        // The library opens the screen, checks it and photographs it as it is left here.
                         int failed = make().Add(name, screen =>
                         {
                             if (size == "narrow" || Menus.Contains(name)) screen.Window.Height = Math.Min(Menus.Contains(name) ? TallMenu : Tall, SystemParameters.WorkArea.Height - 30);
-                            (app.Look, app.Accent) = (together[0].Look, together[0].Colour ?? Colours[0]);
+                            (app.Look, app.Accent) = (look, colour ?? Colours[0]);
                             open(screen);
-                            foreach (var (look, called, colour) in together)
+                            screen.Wait(450);
+#if !IN_WINE
+                            Alone(screen);
+                            // On a busy PC the screen can still show the look from before then.
+                            for (int tries = 0; IsLight(screen.Window, folder) != (look == Appearance.Light); tries++)
                             {
-                                (app.Look, app.Accent) = (look, colour ?? Colours[0]);
-                                screen.Wait(450);
-#if !IN_WINE
-                                Alone(screen);
-                                // On a busy PC the screen can still show the look from before then.
-                                for (int tries = 0; IsLight(screen.Window, folder) != (look == Appearance.Light); tries++)
-                                {
-                                    if (tries == 40) { wrong++; Console.WriteLine($"LOOK    {name}, {called}: the screen still shows another look"); break; }
-                                    screen.Wait(150);
-                                }
-#endif
-                                string? color = colour is { } one ? Called(one) : null;
-                                string key = string.Join("-", new[] { name, size, called, language, color }.OfType<string>().Except(["wide", "light", "en"]));
-                                var (cut, places) = Places(screen.Window);
-                                taken.Add((key, cut));
-                                if (Below(screen.Window) is { Length: > 0 } below) { wrong++; Console.WriteLine($"CUT     {key}: the menu goes on below the window with {string.Join(" | ", below)}"); }
-                                shots.Add(new(key, name, size, called, language, color, cut.Width, cut.Height, places, [.. Pressable.In(screen.Window).Where(one => !one.Row && one.Kind != "row").Select(one => new Named(one.On ?? one.Text, one.From)).Distinct()]));
-#if IN_WINE
-                                // A photograph of the screen stays black there.
-                                Drawn.Save(screen.Window, Path.Combine(folder, key + ".png"));
-#endif
-#if !IN_WINE
-                                if ((look, called, colour) == together[^1]) Alone(screen);
-#endif
-                                if ((look, called, colour) == together[^1]) return;
-                                if (Pictures.Cut(screen.Window) is { Length: > 0 } hidden) { wrong++; Console.WriteLine($"CUT     {key}: {string.Join(" | ", hidden)}"); }
-#if !IN_WINE
-                                Pictures.Save(screen.Window, Whole(key));
-                                Alone(screen);
-#endif
+                                if (tries == 40) { wrong++; Console.WriteLine($"LOOK    {name}, {called}: the screen still shows another look"); break; }
+                                screen.Wait(150);
                             }
+#endif
+                            Steady.Times(screen.Window);
+                            var (cut, places) = Places(screen.Window);
+                            taken = cut;
+                            if (Below(screen.Window) is { Length: > 0 } below) { wrong++; Console.WriteLine($"CUT     {key}: the menu goes on below the window with {string.Join(" | ", below)}"); }
+                            shots.Add(new(key, name, size, called, language, colour is null ? null : Called(colour.Value), cut.Width, cut.Height, places, [.. Pressable.In(screen.Window).Where(one => !one.Row && one.Kind != "row").Select(one => new Named(one.On ?? one.Text, one.From)).Distinct()]));
+#if IN_WINE
+                            // A photograph of the screen stays black there.
+                            Drawn.Save(screen.Window, Path.Combine(folder, key + ".png"));
+#else
+                            Alone(screen);
+#endif
                         }, opened).Run(folder, "1/1", Looks.Light, Sizes.All, language);
                         if (failed > 0) Console.WriteLine($"        {name}, {size}, {language}");
                         wrong += failed;
                         string last = Path.Combine(folder, new Jsy.Desktop.Testing.Shot(name, opened, Looks.Light, language) + ".png");
                         File.Delete(Path.ChangeExtension(last, null) + Pressable.Ending);
 #if IN_WINE
-                        if (taken.All(one => Path.Combine(folder, one.Key + ".png") != last)) File.Delete(last);
+                        if (Path.Combine(folder, key + ".png") != last) File.Delete(last);
 #else
-                        if (File.Exists(last) && taken.Count == together.Length) File.Move(last, Whole(taken[^1].Key), true);
-                        foreach (var (key, cut) in taken)
-                            if (File.Exists(Whole(key))) Cut(Whole(key), Path.Combine(folder, key + ".png"), cut);
-                            else shots.RemoveAll(shot => shot.Key == key);
+                        if (File.Exists(last) && taken is { } cut) Cut(last, Path.Combine(folder, key + ".png"), cut);
+                        else shots.RemoveAll(shot => shot.Key == key);
 #endif
                     }
                 }

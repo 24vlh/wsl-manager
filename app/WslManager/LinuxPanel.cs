@@ -65,7 +65,12 @@ internal sealed class LinuxPanel : SidePanel
     }
 
     /// <summary>Work that needs this Linux closed has begun or ended.</summary>
-    public void Hold() => open.Off = row is null ? null : window.WhyClosed(row);
+    public void Hold()
+    {
+        open.Off = row is null ? null : window.WhyClosed(row);
+        // Linux has to start for its files too, so they say the same reason.
+        (files.IsEnabled, files.Detail) = (open.Off is null, open.Off ?? Lang.Say("details.files.why"));
+    }
 
     private void Clear()
     {

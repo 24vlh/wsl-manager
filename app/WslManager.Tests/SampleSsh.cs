@@ -1,4 +1,5 @@
 using System.Threading;
+using Jsy.Desktop;
 using WslManager.App;
 
 namespace WslManager.App.Tests;
@@ -27,7 +28,7 @@ public sealed class SampleSsh : ISsh
 {
     public const string Print = "SHA256:Qm3fV0x8sT1uYk6ZrWn2bC5dE7gH9jKpLqMvNwXy4Zk", Other = "SHA256:t7RkB2mXcQ9eJv4HsUa6LwPzN1oYfD3gTiE8rKxV5Wc", Passphrase = "correct horse";
     private const string Body = "AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyExampleOnlyExampleOnly";
-    private static readonly DateTime today = DateTime.Today;
+    private static readonly DateTime today = Lang.Now.Date;
     private readonly SampleManager manager;
     private readonly string linux;
 
@@ -79,7 +80,7 @@ public sealed class SampleSsh : ISsh
     private void Key(string name, Func<KeyFile, KeyFile> change) => Now = Now with { Keys = [.. Now.Keys.Select(one => one.Name == name ? change(one) : one)] };
     private void Server(string name, Func<SshServer, SshServer> change) => Now = Now with { Servers = [.. Now.Servers.Select(one => one.Name == name ? change(one) : one)] };
     private void Tunnel(int number, Func<SshTunnel, SshTunnel> change) => Now = Now with { Tunnels = [.. Now.Tunnels.Select(one => one.Number == number ? change(one) : one)] };
-    private void Comes(string name, string type, int bits, string comment, KeyOpens opens, bool isLocked) => Now = Now with { IsThere = true, CanKeep = true, Keys = [.. Now.Keys.Append(new(name, type.ToUpperInvariant(), bits, "SHA256:" + (name + "NewExampleOnlyExampleOnlyExampleOnlyExampleOnly")[..43], comment, isLocked, PublicHalf.There, false, opens, opens == KeyOpens.Start, false, isLocked, $"ssh-{type.ToLowerInvariant()} {Body}{name} {comment}", DateTime.Now)).OrderBy(one => one.Name)] };
+    private void Comes(string name, string type, int bits, string comment, KeyOpens opens, bool isLocked) => Now = Now with { IsThere = true, CanKeep = true, Keys = [.. Now.Keys.Append(new(name, type.ToUpperInvariant(), bits, "SHA256:" + (name + "NewExampleOnlyExampleOnlyExampleOnlyExampleOnly")[..43], comment, isLocked, PublicHalf.There, false, opens, opens == KeyOpens.Start, false, isLocked, $"ssh-{type.ToLowerInvariant()} {Body}{name} {comment}", Lang.Now)).OrderBy(one => one.Name)] };
 
     public async Task<Ssh> Look(CancellationToken stop)
     {
@@ -103,14 +104,14 @@ public sealed class SampleSsh : ISsh
     public Task SaveServer(SshServer server, string before = "") => Order($"server {server.Name} {server.Login}@{server.Address}:{server.Port} {server.Key} {server.Through} was {before}", () => Now = Now with { Servers = [.. Now.Servers.Where(one => one.Name != before && one.Name != server.Name), server] });
     public Task RemoveServer(string name) => Order("remove server " + name, () => Now = Now with { Servers = [.. Now.Servers.Where(one => one.Name != name)] });
     public Task<ServerIdentity> Identity(string name, CancellationToken stop) => Task.FromResult(new ServerIdentity(Shows, "ED25519", Says.GetValueOrDefault(name) == "changed" ? Print : "", new(Says.GetValueOrDefault(name) is "unknown" or "changed" ? Says[name] : "")));
-    public Task<SshAnswer> Trust(string name, string fingerprint) { Did($"trust {name} {fingerprint}"); Says.Remove(name); Server(name, one => one with { Trusted = DateTime.Now }); return Task.FromResult(new SshAnswer("")); }
+    public Task<SshAnswer> Trust(string name, string fingerprint) { Did($"trust {name} {fingerprint}"); Says.Remove(name); Server(name, one => one with { Trusted = Lang.Now }); return Task.FromResult(new SshAnswer("")); }
     public Task<SshAnswer> TrustSite(string site) { Did("trust site " + site); return Task.FromResult(new SshAnswer(Says.GetValueOrDefault(site) == "false" ? "changed" : "")); }
     private SshAnswer Answer(string name, string account = "") => new(Says.GetValueOrDefault(name, ""), Says.TryGetValue(name, out string? why) ? why == "refused" ? "maria@192.0.2.40: Permission denied (publickey)." : "ssh: " + why : "", account);
     public Task<SshAnswer> Test(string name, bool isGit = false)
     {
         Did($"test {name}{(isGit ? " git" : "")}");
         var answer = Answer(name, isGit ? "maria-pop" : "");
-        Server(name, one => one with { Said = answer.IsGood ? "in" : answer.Reason, Tested = DateTime.Now });
+        Server(name, one => one with { Said = answer.IsGood ? "in" : answer.Reason, Tested = Lang.Now });
         return Task.FromResult(answer);
     }
     public Task<SshAnswer> PutKey(SshServer server) { Did("put key on " + server.Name); Says.Remove(server.Name); return Test(server.Name); }
@@ -127,7 +128,7 @@ public sealed class SampleSsh : ISsh
     {
         Did("start tunnel " + number);
         var answer = Answer(Says.ContainsKey("tunnel") ? "tunnel" : Now.Tunnels.First(one => one.Number == number).Server);
-        if (answer.IsGood) Tunnel(number, one => one with { Now = TunnelNow.Runs, Since = DateTime.Now });
+        if (answer.IsGood) Tunnel(number, one => one with { Now = TunnelNow.Runs, Since = Lang.Now });
         return Task.FromResult(answer);
     }
     public Task StopTunnel(int number) => Order("stop tunnel " + number, () => Tunnel(number, one => one with { Now = TunnelNow.Stopped, Since = null }));

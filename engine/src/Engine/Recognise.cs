@@ -29,7 +29,7 @@ public sealed partial class Engine
         {
             var beside = Description.Read(Path.Combine(info.DirectoryName!, Description.BesideDisk));
             var disk = DiskIn(file);
-            return Is(disk is null && Vhdx.IsDisk(file) is null ? Problem.DiskInUse : disk is null or { Holds: DiskHolds.Other } ? Problem.NotLinux : Wsl.List().Any(linux => SameFolder(linux.Disk, file)) ? Problem.OnList : "", beside, disk?.System ?? "", disk?.Release ?? "", true);
+            return Is(disk is null && Vhdx.IsDisk(file) is null ? Problem.DiskInUse : disk is null or { Holds: DiskHolds.Other } ? Problem.NotLinux : disk.Holds == DiskHolds.Damaged ? Problem.DiskDamaged : Wsl.List().Any(linux => SameFolder(linux.Disk, file)) ? Problem.OnList : "", beside, disk?.System ?? "", disk?.Release ?? "", true);
         }
         if (Description.Read(Description.BesideBackup(file)) is { Name.Length: > 0 } known)
             return Is(known.Bytes > 0 && known.Bytes != info.Length || Backups().Any(one => SameFolder(one.File, file) && one.IsDamaged) ? Problem.BackupDamaged : "", known);
@@ -43,7 +43,7 @@ public sealed partial class Engine
     /// <summary>What /etc/os-release says. Empty for a Linux without it, null when the archive holds no Linux.</summary>
     private static async Task<(string System, string Release)?> SystemIn(string file, CancellationToken stop)
     {
-        await using var packed = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous);
+        await using var packed = Pack.Read(file);
         await using var files = Pack.Open(file, packed);
         await using var tar = new TarReader(files);
         bool isLinux = false;

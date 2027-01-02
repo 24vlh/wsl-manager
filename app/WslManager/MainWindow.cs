@@ -61,8 +61,13 @@ public sealed class MainWindow : AppShell
             else if (!row.Linux.IsMine && Panel is LinuxPanel) ClosePanel();
         };
         list.Activated += row => _ = Act(row.Linux.Id).Run(list);
-        list.Empty = new EmptyPage("search", Lang.Say("list.notfound"));
-        search.TextChanged += (_, _) => Draw();
+        // Only a search can find nothing. While the list is read for the first time nobody knows yet what is in it.
+        var nothing = new EmptyPage("search", Lang.Say("list.notfound"));
+        search.TextChanged += (_, _) =>
+        {
+            list.Empty = string.IsNullOrWhiteSpace(search.Text) ? null : nothing;
+            Draw();
+        };
 
         var install = new Command(Lang.Say("app.install"), () => { if (pc is not null) Open(new NewLinux(pc, Download, wish => { ClosePanel(); Install(manager.Install(wish)); }).Panel()); }, "add", "Ctrl+N");
         var add = new Command(Lang.Say("app.add"), () => ShowAdd(), "importFile");
@@ -219,6 +224,9 @@ public sealed class MainWindow : AppShell
         Command Show(string words, Action go, string glyph) => Do(words, () => { go(); return Task.CompletedTask; }, glyph);
         Command Remove(string words, bool isDanger) => new(Lang.Say(words, row.Name), () => { Choose(row); return RemoveLinux.Start(this, manager, row); }, "delete", "Delete") { IsDanger = isDanger };
 
+        // What starts this Linux can't work while it is kept closed, for example during its automatic backup. So it says why before the press, as Open does.
+        Command Runs(Command command) { command.Off = WhyClosed(row); return command; }
+
         if (row.Now == RowNow.Making) return [];
         if (!row.IsMine) return [Remove("do.remove", true)];
         if (row.NeedsYou) return [Show("do.details", () => ShowDetails(row), "information"), null, Remove("missing.takeoff", false)];
@@ -228,16 +236,16 @@ public sealed class MainWindow : AppShell
         return
         [
             Show("do.details", () => ShowDetails(row), "information"),
-            Do("do.files", () => Starts(row, () => manager.OpenFiles(row.Target)), "openFolder"),
+            Runs(Do("do.files", () => Starts(row, () => manager.OpenFiles(row.Target)), "openFolder")),
             Show("do.backup.note", () => CloseFirst.BeginBackup(this, manager, row, asksNote: true), "backup"),
             null,
             Show("do.copy", () => ShowCopy(row), "clone"),
             Do("do.rebuild", () => ShowRebuild(row), "addComputer"),
             Show("do.move", () => ShowMove(row), "remap"),
             Do("do.check", () => ShowHealth(row), "inspect"),
-            Do("do.tools", () => ShowTools(row), "code"),
-            Do("do.names", () => ShowNames(row), "folder"),
-            null, first, stop, Remove("do.remove", true)
+            Runs(Do("do.tools", () => ShowTools(row), "code")),
+            Runs(Do("do.names", () => ShowNames(row), "folder")),
+            null, first, Runs(stop), Remove("do.remove", true)
         ];
     }
 
@@ -322,7 +330,7 @@ public sealed class MainWindow : AppShell
             details?.Hold();
         };
         Jobs.Start(job);
-        Open(new WorkPanel(work, job, manager.RestartPc, detail, next ?? Then(work), besides));
+        Open(new WorkPanel(work, job, manager.RestartPc, () => Discard(work, job), detail, next ?? Then(work), besides));
         return job;
     }
 
@@ -352,9 +360,17 @@ public sealed class MainWindow : AppShell
     /// <summary>Work of which only its row is in sight. One that ended is begun again only when the person says so.</summary>
     private void ShowWork(IWork work)
     {
-        if (Jobs.Find(work.Linux.ToString()) is { } job) Open(new WorkPanel(work, job, manager.RestartPc, next: Then(work)));
+        if (Jobs.Find(work.Linux.ToString()) is { } job) Open(new WorkPanel(work, job, manager.RestartPc, () => Discard(work, job), next: Then(work)));
         else if (work.Now.Kind == "install") Install(work);
-        else { job = Work.Show(work); Jobs.Add(job); Open(new WorkPanel(work, job, manager.RestartPc, next: Then(work))); }
+        else { job = Work.Show(work); Jobs.Add(job); Open(new WorkPanel(work, job, manager.RestartPc, () => Discard(work, job), next: Then(work))); }
+    }
+
+    /// <summary>The person doesn't want to go on with this work. What it kept for that goes, and its page with it.</summary>
+    private async Task Discard(IWork work, ShownJob job)
+    {
+        await work.GiveUp(default);
+        Jobs.Remove(job);
+        if ((Panel as WorkPanel)?.Work == work) ClosePanel();
     }
 
     private void GoOn(IWork work)
@@ -364,6 +380,12 @@ public sealed class MainWindow : AppShell
     }
 
     private readonly HashSet<string> closed = [];
+
+    /// <summary>Why WSL can't be shut down, updated or repaired now: work in this window needs it, or an automatic backup is being written. Null when nothing is in the way.</summary>
+    internal string? WhyOccupied() => pc?.Linux.FirstOrDefault(row => row.Now == RowNow.Saving) is { } saving ? Lang.Say("windows.occupied.saves", saving.Name)
+        : Jobs.Active.FirstOrDefault() is { } job ? Lang.Say("windows.occupied", job.Title) : null;
+    /// <summary>The list was drawn again after a look.</summary>
+    internal event Action? Drawn;
 
     /// <summary>Why this Linux can't be opened now. Null when it can.</summary>
     /// <summary>After going back another one stands in the row, and the work was ordered for the one before.</summary>
@@ -606,7 +628,7 @@ public sealed class MainWindow : AppShell
         catch (Exception error) when (error is Problem or IOException or UnauthorizedAccessException) { app.Data.Log("The search for an earlier Linux ended with a problem: " + error); }
         if (start.First != waits && !isAsked) return;
         start.First = form = found.Count > 0
-            ? FirstPages.Found(found, all => { start.First = null; foreach (var one in all) Follow(manager.Add(one, one.Name, !one.IsDisk), one.System); }, () => Fresh(isAsked: true))
+            ? FirstPages.Found(found, all => { start.First = null; foreach (var one in all) Follow(manager.Add(one, one.Name, !one.IsDisk || one.Account.Length > 0), one.System); }, () => Fresh(isAsked: true))
             : new NewLinux(pc!, Download, wish => Install(manager.Install(wish)), () => ShowAdd()).Page();
     }
 
@@ -640,6 +662,7 @@ public sealed class MainWindow : AppShell
         if (Answers.Cut(pc, work => (Panel as WorkPanel)?.Work == work || start.First is not null && installs == work) is { } cut) Ask(cut);
         else Ask(Answers.Question(pc));
         if (details is { Of: { } known } panel && Panel == panel && Again(known) is { IsMine: true } shown) panel.Fill(shown);
+        Drawn?.Invoke();
     }
 
     /// <summary>One question at a time. The same one stays as it is, so that it isn't read out again with every look.</summary>
@@ -682,13 +705,13 @@ public sealed class MainWindow : AppShell
     {
         string Words() => Lang.Say("settings.backups.why", pc?.Proposal.BackupFolder ?? "");
         SettingLine line = null!;
-        return line = new SettingLine("backup", Lang.Say("settings.backups"), Words(), Of(Lang.Say("settings.backups"), new Command(Lang.Say("settings.backups.go"), async () =>
+        return line = new SettingLine("backup", Lang.Say("settings.backups"), Words(), new Command(Lang.Say("settings.backups.go"), async () =>
         {
             if (Pick.Folder("backups", Lang.Say("settings.backups"), pc?.Proposal.BackupFolder ?? "") is not { } folder) return;
             await manager.SetBackupFolder(folder);
             await Read();
             line.Detail = Words();
-        })));
+        }).Button());
     }
 
     /// <summary>Where a new Linux goes. Without a choice the app proposes a folder each time, because the room on the drives changes.</summary>
@@ -705,18 +728,10 @@ public sealed class MainWindow : AppShell
         Command free = null!;
         free = new Command(Lang.Say("settings.new.free"), () => Set(null));
         void Draw() => (line.Detail, free.IsHidden) = (Words(), pc?.Proposal.IsChosen != true);
-        line = new SettingLine("newFolder", Lang.Say("settings.new"), Words(), new Cluster(free.Button(Look.Quiet), Of(Lang.Say("settings.new"), new Command(Lang.Say("settings.backups.go"),
-            () => Pick.Folder("linux", Lang.Say("settings.new"), pc?.Proposal.Folder ?? "") is { } folder ? Set(folder) : Task.CompletedTask))));
+        line = new SettingLine("newFolder", Lang.Say("settings.new"), Words(), new Cluster(free.Button(Look.Quiet), new Command(Lang.Say("settings.backups.go"),
+            () => Pick.Folder("linux", Lang.Say("settings.new"), pc?.Proposal.Folder ?? "") is { } folder ? Set(folder) : Task.CompletedTask).Button()));
         Draw();
         return line;
-    }
-
-    /// <summary>The button of a line whose word stands on another line too. A screen reader says the line with it.</summary>
-    private static BusyButton Of(string line, Command command)
-    {
-        var button = command.Button();
-        AutomationProperties.SetName(button, $"{command.Words}, {line}");
-        return button;
     }
 
     private const string Published = "https://github.com/24vlh/wsl-manager";
@@ -724,7 +739,7 @@ public sealed class MainWindow : AppShell
     /// <summary>Nothing of this happens by itself. Each button asks or opens one thing, when the person presses it.</summary>
     private SettingLine[] Publisher()
     {
-        SettingLine Web(string glyph, string title, string address) => new(glyph, Lang.Say(title), Lang.Say(title + ".why"), Of(Lang.Say(title), new Command(Lang.Say("settings.web"), () => Outside.Web(address), "open")));
+        SettingLine Web(string glyph, string title, string address) => new(glyph, Lang.Say(title), Lang.Say(title + ".why"), new Command(Lang.Say("settings.web"), () => Outside.Web(address), "open").Button());
         SettingLine look = null!;
         look = new SettingLine("search", Lang.Say("settings.newest"), Lang.Say("settings.newest.why", Manager.Version), new Command(Lang.Say("settings.newest.go"), async () =>
             look.Detail = await manager.NewestApp(closing.Token) switch

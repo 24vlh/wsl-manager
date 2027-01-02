@@ -276,7 +276,12 @@ internal sealed class Developers(MainWindow window, IManager manager)
     private Task<bool> BrowserTests(LinuxRow row, SidePanel back)
     {
         var panel = Panel(row, "browsers", back);
-        return panel.Ask(window, Asked.Linux(row), stop => manager.Projects(row.Target, stop), projects => Browsers(row, panel, projects));
+        return panel.Ask(window, Asked.Linux(row), stop => Unless(manager.Projects(row.Target, stop)), projects =>
+        {
+            // Without them the installation would fail at its end. Afterwards the way leads back here.
+            if (projects is null) Missing(row, panel, "pnpm", new Command(Lang.Say("dev.browsers"), () => BrowserTests(row, back), "globe"));
+            else Browsers(row, panel, projects);
+        });
     }
 
     private void Browsers(LinuxRow row, AskedPanel panel, IReadOnlyList<WebProject> projects)

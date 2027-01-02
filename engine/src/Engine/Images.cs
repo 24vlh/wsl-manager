@@ -66,6 +66,7 @@ public sealed partial class Images
             var (address, sha) = await Patiently(job, () => Find(system, stop), stop).ConfigureAwait(false);
             learn("release", Path.GetFileName(address));
             string path = Path.Combine(Folder, sha + ".wsl");
+            using var mine = await Alone(job, path, stop).ConfigureAwait(false);
             if (File.Exists(path) && await IsRight(path, sha, stop).ConfigureAwait(false)) return path;
             try { await Patiently(job, async () => { await Load(address, path, progress, stop).ConfigureAwait(false); return true; }, stop).ConfigureAwait(false); }
             // The publisher has replaced the file since the list was read.
@@ -78,6 +79,20 @@ public sealed partial class Images
             engine.Files.Delete(path + Files.Unfinished);
             if (turn == 2) throw new Problem(Problem.ImageDamaged, "", ("address", address));
         }
+    }
+
+    /// <summary>Two installations can need the same file at once, also from two windows or the command line. One loads it, and the other waits and then finds it complete.</summary>
+    private async Task<FileStream> Alone(Job job, string path, CancellationToken stop)
+    {
+        Directory.CreateDirectory(Folder);
+        try
+        {
+            for (; ; await Task.Delay(engine.Patience, stop).ConfigureAwait(false))
+                // Windows refuses it with another error in the moment in which the other one gives it back.
+                try { return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException && File.Exists(path + ".lock")) { job.Wait("download"); }
+        }
+        finally { job.Wait(""); }
     }
 
     private async Task Load(string address, string path, Action<long, long> progress, CancellationToken stop)
@@ -136,7 +151,7 @@ public sealed partial class Images
 
     private static async Task<bool> IsRight(string path, string sha, CancellationToken stop)
     {
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous);
+        await using var file = Pack.Read(path);
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(file, stop).ConfigureAwait(false)) == sha;
     }
 

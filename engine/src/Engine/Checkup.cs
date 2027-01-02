@@ -79,7 +79,7 @@ public sealed class Checkup(Engine engine)
 
     /// <summary>Why this Linux isn't started now. Work on it may have ended it on purpose, for example to copy its disk.</summary>
     private Problem? Closed(Linux asked) =>
-        engine.Unfinished().FirstOrDefault(job => job.Note["id"] == asked.Id.ToString() || job.Note["name"].Equals(asked.Name, StringComparison.OrdinalIgnoreCase)) is { } busy ? new Problem(Problem.TargetBusy, "", ("name", asked.Name), ("kind", busy.Note.Kind))
+        engine.Unfinished().FirstOrDefault(job => job.Note["id"] == asked.Id.ToString() || job.Note["name"].Equals(asked.Name, StringComparison.OrdinalIgnoreCase)) is { } busy ? engine.Busy(busy)
         : asked.Generation == 2 && !File.Exists(asked.Disk) ? new Problem(Problem.DiskMissing, "", ("name", asked.Name), ("file", asked.Disk)) : null;
 
     private async Task<Dictionary<string, string>> Look(string part, IReadOnlyList<Linux> mine, Linux? asked, CancellationToken stop)

@@ -1457,6 +1457,62 @@ await Test("no internet: it waits, says so and goes on where it was", async () =
     Check(ranges is [null, 20_000], "It did not go on where it was: " + string.Join(",", ranges));
     Check(world.Inside(world.Named("Second")).SequenceEqual(world.Work), "The image is damaged.");
 });
+await Test("two installations of the same system at once: one downloads, and the other waits for it and says so", async () =>
+{
+    using var world = await Pc();
+    var engine = world.Reopen();
+    int files = 0; var waits = new List<string>(); var began = new TaskCompletionSource(); var goOn = new TaskCompletionSource();
+    world.Web = async ask =>
+    {
+        if (ask.RequestUri!.ToString().EndsWith(".wsl")) { Interlocked.Increment(ref files); began.TrySetResult(); await goOn.Task; }
+        return world.Answer(ask);
+    };
+    var first = engine.Install(Distro.CentOS, "First", world.In("D/WSL/First"), "alex", AdminRight.Free);
+    var second = engine.Install(Distro.CentOS, "Second", world.In("D/WSL/Second"), "alex", AdminRight.Free);
+    second.Changed += progress => { lock (waits) waits.Add(progress.WaitsFor); };
+    var one = engine.Run(first);
+    await began.Task;
+    var two = engine.Run(second);
+    var watch = Stopwatch.StartNew();
+    while (watch.Elapsed < TimeSpan.FromSeconds(20)) { lock (waits) if (waits.Contains("download")) break; await Task.Delay(5); }
+    goOn.SetResult();
+    await Task.WhenAll(one, two);
+    Check(first.Note.State == JobState.Done && second.Note.State == JobState.Done, $"{first.Note.ProblemCode} {first.Note.ProblemDetail} / {second.Note.ProblemCode} {second.Note.ProblemDetail}");
+    Check(waits.Contains("download") && waits[^1] == "", "It did not say that it waits for the other download.");
+    Check(files == 1, $"The file was loaded {files} times.");
+    Check(Directory.GetFiles(world.In("Data/Images")).All(path => path.EndsWith(".wsl")), "Left: " + string.Join(", ", Directory.GetFiles(world.In("Data/Images")).Select(Path.GetFileName)));
+});
+await Test("a stopped creation is begun again at once: it waits until WSL has tidied up, however long that takes", async () =>
+{
+    using var world = await Pc();
+    world.Tidying = 400;
+    var engine = world.Reopen();
+    using var stop = new CancellationTokenSource();
+    world.Meanwhile = where => { if (where == "while importing Back") stop.Cancel(); };
+    var job = engine.Restore(Saved(world), "Back", world.In("D/WSL/Back"));
+    var waits = new List<string>();
+    job.Changed += progress => { lock (waits) waits.Add(progress.WaitsFor); };
+    await engine.Run(job, stop.Token);
+    Check(job.Note.State == JobState.Stopped, "It was not stopped: " + job.Note.State);
+    world.Meanwhile = null;
+    await engine.Run(job);
+    Check(job.Note.State == JobState.Done && world.All.Count(linux => linux.Name == "Back") == 1, $"{job.Note.State} {job.Note.ProblemCode} {job.Note.ProblemDetail}");
+    Check(waits.Contains("wsl") && waits[^1] == "", "It did not say that it waits for WSL.");
+});
+await Test("a stopped check keeps the backup, says how large it is, and gives the room back", async () =>
+{
+    using var world = await Pc();
+    var engine = world.Reopen();
+    using var stop = new CancellationTokenSource();
+    var job = engine.Backup(Centos(world), world.In("Backups"), "", null, DateTime.Now);
+    job.Changed += progress => { if (progress.Steps.Any(step => step is { Id: "read", State: StepState.Running })) stop.Cancel(); };
+    Check(job.Kept == 0, "It keeps something before it began.");
+    await engine.Run(job, stop.Token);
+    string[] Half() => Directory.GetFiles(world.In("Backups"), "*" + Files.Unfinished);
+    Check(job.Note.State == JobState.Stopped && Half().Length == 1 && job.Kept == new FileInfo(Half()[0]).Length && job.Kept > 0, $"{job.Note.State}, {Half().Length} files, it says {job.Kept}");
+    await engine.GiveUp(job);
+    Check(Half().Length == 0 && job.Kept == 0, "The file is still there.");
+});
 foreach (int status in (int[])[500, 503, 429])
     await Test($"a server that is busy ({status}): it waits for the server and goes on", async () =>
     {
@@ -2058,6 +2114,20 @@ await Test("a large backup is packed by all processors and any gzip reads it", a
     using var gzip = Process.Start(new ProcessStartInfo("sh", ["-c", $"gzip -dc '{path}' | sha256sum"]) { RedirectStandardOutput = true })!;
     Check((await gzip.StandardOutput.ReadToEndAsync()).StartsWith(inside), "gzip reads something else.");
     File.Delete(path);
+});
+
+await Test("a backup is read in large pieces, because Windows needs fifty times as long for small ones", async () =>
+{
+    // Linux counts the readings of a program. A backup of 32 MB takes some 32 of them, and 4,000 when each piece is as small as unpacking asks for.
+    if (!File.Exists("/proc/self/io")) return;
+    static long Readings() => long.Parse(File.ReadLines("/proc/self/io").First(line => line.StartsWith("syscr")).Split(' ')[1]);
+    string path = Path.GetTempFileName();
+    using (var packed = new GZipStream(File.Create(path), CompressionLevel.NoCompression)) packed.Write(Bytes(7, 32 << 20));
+    long before = Readings();
+    using (var unpacked = new GZipStream(new Counted(Pack.Read(path)), CompressionMode.Decompress)) await unpacked.CopyToAsync(Stream.Null);
+    long took = Readings() - before;
+    File.Delete(path);
+    Check(took < 400, took + " readings");
 });
 
 await Test("a backup that is stopped lets go of its file at once, and nothing is written any more", async () =>
@@ -3413,6 +3483,51 @@ await Test("a disk says which Linux is in it, and a data disk is none, without a
     return Task.CompletedTask;
 });
 
+await Test("a disk whose end is missing is called damaged, is not offered and is refused, and a thin one is well", async () =>
+{
+    using var world = await Pc(runs: false);
+    var engine = world.Reopen();
+    var (window, _) = Window(world, engine, new NextStart());
+    int damaged = 0;
+    foreach (string name in (string[])["debian", "ubuntu", "old", "spread", "data", "parts"])
+    {
+        string file = RealDisk(name, world.In("G/Cut/" + name));
+        byte[] all = File.ReadAllBytes(file);
+        var whole = LinuxDisk.Look(file);
+        Check(whole.Holds != DiskHolds.Damaged, name + ": a whole one is called damaged.");
+        // Only the last part is away, and its names can still be read. Windows refuses it all the same.
+        File.WriteAllBytes(file, all[..^(1 << 20)]);
+        var cut = LinuxDisk.Look(file);
+        Check(cut.Holds == (whole.Holds == DiskHolds.Linux ? DiskHolds.Damaged : DiskHolds.Other), $"{name} cut: {cut}");
+        if (cut.Holds != DiskHolds.Damaged) continue;
+        damaged++;
+        Check((await window.Recognise(file, default)).Problem == Problem.DiskDamaged, "The person is not told.");
+        var disk = engine.DiskIn(file)!;
+        Check((await Refused(() => { engine.AddDisk(disk, "Cut", true); return Task.CompletedTask; })).Code == Problem.DiskDamaged && (await Refused(() => { engine.BringDisk(disk, "Cut", world.In("D/Cut"), true); return Task.CompletedTask; })).Code == Problem.DiskDamaged, "It is taken.");
+        // A file that is longer than it has to be lost nothing.
+        File.WriteAllBytes(file + ".long.vhdx", [.. all, .. new byte[3 << 20]]);
+        Check(LinuxDisk.Look(file + ".long.vhdx") == whole, "A longer one: " + LinuxDisk.Look(file + ".long.vhdx"));
+        File.Delete(file + ".long.vhdx");
+    }
+    Check(damaged == 4, "Damaged: " + damaged);
+    Check((await window.Others(default)).All(one => !one.File.Contains("Cut")), "One of them is offered.");
+    var lost = (await window.LostDisks(default)).Where(one => one.File.Contains("Cut")).ToArray();
+    Check(lost.Length == 4 && lost.All(one => one.IsDamaged), "Health says: " + string.Join(", ", lost.Select(one => $"{one.Name} {one.IsDamaged}")));
+});
+
+await Test("a disk of another account is named with it, and only a copy can be made", async () =>
+{
+    using var world = await Pc(runs: false);
+    string file = RealDisk("debian", world.In("G/Theirs")), mine = RealDisk("ubuntu", world.In("G/Mine"));
+    world.Account = one => one.Contains("Theirs") ? "Maria" : "";
+    var engine = world.Reopen();
+    var (window, _) = Window(world, engine, new NextStart());
+    var found = await window.Others(default);
+    Check(found.Single(one => one.File == file).Account == "Maria" && found.Single(one => one.File == mine).Account == "" && (await window.Recognise(file, default)).Account == "Maria", "It is not named.");
+    Check((await Refused(() => { engine.AddDisk(engine.DiskIn(file)!, "Theirs", true); return Task.CompletedTask; })).Code == Problem.OtherAccount, "It is used where it lies.");
+    engine.BringDisk(engine.DiskIn(file)!, "Theirs", world.In("D/Theirs"), true);
+});
+
 await Test("developer tools: which are there, only what was ticked comes, and what ended it has a name", async () =>
 {
     using var world = await Pc(runs: false);
@@ -3528,6 +3643,15 @@ await Test("Android and browser tests: what is there, what is asked, and what en
     world.Asked.Clear();
     await engine.Run(engine.AddBrowserTests(linux, Alex + "/shop"));
     Check(world.Asked.SequenceEqual([$"{Engine.BrowserScript} --install --project-dir={Alex}/shop --browsers=chromium", $"{Engine.BrowserScript} --verify --project-dir={Alex}/shop --browsers=chromium"]), string.Join(" / ", world.Asked));
+    // Without Node.js and pnpm it says so at once, and nothing is installed before.
+    world.HasNode = false; world.Asked.Clear();
+    Check(await Refused(() => engine.Projects(linux)) is { Code: Problem.ToolMissing } missing && missing.Facts["tool"] == "pnpm", "It offers projects that it cannot serve.");
+    var late = engine.AddBrowserTests(linux, Alex + "/shop");
+    await engine.Run(late);
+    Check(late.Note.ProblemCode == Problem.ToolMissing && world.Asked.All(asked => !asked.StartsWith(Engine.BrowserScript)), late.Note.ProblemCode + " " + string.Join(" / ", world.Asked));
+    world.HasNode = true;
+    await engine.Run(late);
+    Check(late.Note.State == JobState.Done, "It did not go on with Node.js.");
     foreach (string bad in (string[])["shop", "/a\nb"]) Check((await Refused(() => Task.FromResult(engine.AddBrowserTests(linux, bad)))).Code == Problem.NameWrong, "Accepted: " + bad);
 });
 
@@ -3741,8 +3865,32 @@ await Test("an answer of the installer with both ways of writing behind each oth
     byte[] other = [.. System.Text.Encoding.Unicode.GetBytes("上海 Ċ\r\n"), .. "Pornește\r\n"u8, .. System.Text.Encoding.Unicode.GetBytes("上\r\n")];
     Check(WslExe.Words(other) == "上海 Ċ\r\nPornește\r\n上\r\n", WslExe.Words(other));
     Check(WslExe.Plain("one\x1b[5;1Htwo\x1b[32m!") == "one\ntwo!", "A new place is no new line.");
+    // What the log of 30 December 2026 had as unreadable signs: codes of the console without a line end, and right behind them a sentence in the other way.
+    foreach (string codes in (string[])["\x1b[?9001l\x1b[?1004l", "\x1b[?9001h\x1b[?1004h\x1b[?25l", "\x1b[m", "\x1b[2J", "Installing the platform now: ", "1%2%3"])
+        foreach (string sentence in (string[])["The requested operation requires elevation.\r\n", "Operația necesită drepturi.\r\n", "A\r\n"])
+        {
+            byte[] both = [.. System.Text.Encoding.UTF8.GetBytes(codes), .. System.Text.Encoding.Unicode.GetBytes(sentence)], turned = [.. System.Text.Encoding.Unicode.GetBytes(sentence.TrimEnd()), .. System.Text.Encoding.UTF8.GetBytes(" plain and narrow\r\n")];
+            Check(WslExe.Words(both) == codes + sentence, $"{codes.Replace("\x1b", "ESC")}: {WslExe.Words(both)}");
+            if (sentence.Length > 5) Check(WslExe.Words(turned) == sentence.TrimEnd() + " plain and narrow\r\n", "The other way round: " + WslExe.Words(turned));
+        }
     return Task.CompletedTask;
 });
+
+#pragma warning disable CA1416 // It only reads text and runs nothing.
+await Test("the last words of a script that failed come into the log, without names, folders of a person, addresses and keys", () =>
+{
+    string Last(int code, string wrong, string text = "", params string[] values) => WslExe.LastWords(code, wrong, text, values);
+    Check(Last(0, "a warning\n", "ready\n") == "", "A script that went well: " + Last(0, "a warning\n", "ready\n"));
+    Check(Last(1, "one\ntwo\nthree\nfour\nfive\n") == "two / three / four / five", Last(1, "one\ntwo\nthree\nfour\nfive\n"));
+    // The scripts of "wsl" end well in any case and say how it ended.
+    Check(Last(0, "", "said npm ERR! no such package\nsaid see the log\nended 1\n") == "npm ERR! no such package / see the log / ended 1", Last(0, "", "said npm ERR! no such package\nsaid see the log\nended 1\n"));
+    Check(Last(0, "", "said all good\nended 0\n") == "", "One that ended with 0.");
+    string secret = Last(1, "cp: /home/" + "maria/Work: denied for maria, mail maria@example.org, C:\\Users\\" + "Maria Pop\\x, key " + "ghp_" + new string('7', 40) + " \x1b[31mred\n", "", "maria");
+    foreach (string gone in (string[])["maria", "example.org", "ghp_", "\x1b"]) Check(!secret.Contains(gone, StringComparison.OrdinalIgnoreCase) , $"It says {gone}: {secret}");
+    Check(secret.Contains("cp: /home/") && secret.Contains("denied for"), "It lost what it is about: " + secret);
+    return Task.CompletedTask;
+});
+#pragma warning restore CA1416
 
 await Test("WSL can't be downloaded: the reason is named, in every language of Windows", () =>
 {
@@ -3894,8 +4042,20 @@ await Test("health: a Linux with unfinished work is not started, and one of anot
     world.Starts.Clear();
     var all = await new Checkup(engine).Run();
     Check(Says(all) == "wsl+ disks+ space+ starts-" + Problem.TargetBusy + " login- internet- network-" && all.IsGood && world.Starts.Count == 0, Says(all));
+    // Nobody works on it, so waiting would never help.
+    Check(all.Of("starts")!.Fact("waits") == "yes", "It says to wait for work that does not run.");
     await engine.GiveUp(job);
     Check(Says(await new Checkup(engine).Run()) == allGood, "It stays left out.");
+    var held = new TaskCompletionSource(); var saves = new TaskCompletionSource();
+    job = engine.Backup(Centos(world), world.In("Backups"), "", null, DateTime.Now);
+    world.Meanwhile = where => { if (where.StartsWith("before saving")) { saves.TrySetResult(); held.Task.Wait(); } };
+    var runs = Task.Run(() => engine.Run(job));
+    await saves.Task;
+    world.Meanwhile = null;
+    all = await new Checkup(engine).Run();
+    held.SetResult();
+    await runs;
+    Check(all.Of("starts") is { ProblemCode: Problem.TargetBusy } busy && busy.Fact("waits") == "", "Work that runs: " + all.Of("starts")!.Fact("waits"));
 
     using var other = new World();
     Check(Says(await new Checkup(other.Reopen()).Run()) == "wsl+ disks+ space+ starts- login- internet- network-", "A PC without a Linux.");

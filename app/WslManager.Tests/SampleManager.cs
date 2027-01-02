@@ -1,3 +1,4 @@
+using Jsy.Desktop;
 using Jsy.Desktop.Testing;
 using WslManager.App;
 
@@ -12,7 +13,7 @@ public sealed partial class SampleManager : IManager
     /// <summary>The folders of the invented person in Linux and in Windows.</summary>
     public const string Home = "/home/maria", Profile = @"C:\Users\maria";
 
-    private static readonly DateTime today = DateTime.Today;
+    private static readonly DateTime today = Lang.Now.Date;
     private readonly List<LinuxRow> all;
     private readonly List<IWork> unfinished = [];
 
@@ -60,6 +61,12 @@ public sealed partial class SampleManager : IManager
     public (string Step, double Share)? Hold { get; set; }
     /// <summary>The step in which a job is waiting now.</summary>
     public string Held { get; set; } = "";
+    /// <summary>The image is on the PC from an earlier installation, so nothing is downloaded.</summary>
+    public bool HasDownload { get; set; }
+    /// <summary>The work that is held there.</summary>
+    internal SampleWork? HeldWork { get; set; }
+    /// <summary>Whether what came in last was copied, or used where it lies.</summary>
+    public bool? CameAsCopy { get; private set; }
 
     // ---- For pictures, which wait until the work stands where they show it
 
@@ -154,9 +161,9 @@ public sealed partial class SampleManager : IManager
     public Task TakeBack(Saved backup) { unfinished.RemoveAll(work => work.Linux == backup.Id); return Task.CompletedTask; }
     public Task Describe(Saved backup, string remark) { Change(backup.File, one => one with { Remark = remark }); Done.Add("note " + remark); return Task.CompletedTask; }
     public Task RemoveBackup(Saved backup) { kept.RemoveAll(one => one.File == backup.File); Done.Add("remove " + backup.File); Tell(); return Task.CompletedTask; }
-    public IWork Check(Saved backup) => new SampleWork(this, "check-backup", System.IO.Path.GetFileName(backup.File), backup.Id, "", "", [("read", backup.Bytes, 4)], _ => Change(backup.File, one => one with { Checked = DateTime.Now, Problem = "" })) { Failed = Marks(backup) };
+    public IWork Check(Saved backup) => new SampleWork(this, "check-backup", System.IO.Path.GetFileName(backup.File), backup.Id, "", "", [("read", backup.Bytes, 4)], _ => Change(backup.File, one => one with { Checked = Lang.Now, Problem = "" })) { Failed = Marks(backup) };
     public IWork SaveTo(Saved backup, string folder) => new SampleWork(this, "copy-backup", System.IO.Path.GetFileName(backup.File), backup.Id, folder, "", [("copy", backup.Bytes, 4), ("read", backup.Bytes, 2), ("name", 0, 0.1)], _ =>
-        Keep(backup.Linux, backup.System, backup with { File = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(backup.File)), Checked = DateTime.Now })) { Failed = Marks(backup) };
+        Keep(backup.Linux, backup.System, backup with { File = System.IO.Path.Combine(folder, System.IO.Path.GetFileName(backup.File)), Checked = Lang.Now })) { Failed = Marks(backup) };
     /// <summary>A backup that somebody has read and that is damaged keeps this mark.</summary>
     private Action<Problem> Marks(Saved backup) => cause => { if (cause.Code is Problem.BackupDamaged or Problem.ChecksumUnreadable) Change(backup.File, one => one with { Problem = cause.Code }); };
 
@@ -211,6 +218,14 @@ public sealed partial class SampleManager : IManager
 
     public IReadOnlyList<IWork> Unfinished() => unfinished;
 
+    /// <summary>An installation of an earlier start of the app that failed, or that the person stopped.</summary>
+    public SampleManager Before(JobState state, Problem? cause = null)
+    {
+        CutOff();
+        ((SampleWork)unfinished[0]).Ended(state, cause);
+        return this;
+    }
+
     /// <summary>An installation that was cut off while it created the Linux.</summary>
     public SampleManager CutOff()
     {
@@ -220,11 +235,11 @@ public sealed partial class SampleManager : IManager
         return this;
     }
 
-    private SampleWork Installing(Wish wish) => new(this, "install", wish.Name, Guid.NewGuid(), wish.Folder, wish.User, [("wsl", 0, 0.1), ("download", 399 << 20, 6), ("create", 0, 2), ("prepare", 0, 1), ("try", 0, 1)], work =>
+    private SampleWork Installing(Wish wish) => new(this, "install", wish.Name, Guid.NewGuid(), wish.Folder, wish.User, [("wsl", 0, 0.1), ("download", HasDownload ? 0 : 399 << 20, HasDownload ? 0.1 : 6), ("create", 0, 2), ("prepare", 0, 1), ("try", 0, 1)], work =>
     {
         var made = Of(wish.Name, wish.Folder);
         bool isFirst = wish.IsFirst || all.All(row => !row.IsMine);
-        all.Add(new(made, RowNow.Ready, wish.System switch { Distro.Ubuntu => "Ubuntu 26.04", Distro.Debian => "Debian 13", _ => "CentOS Stream 10" }, 2L << 30, Used: DateTime.Now));
+        all.Add(new(made, RowNow.Ready, wish.System switch { Distro.Ubuntu => "Ubuntu 26.04", Distro.Debian => "Debian 13", _ => "CentOS Stream 10" }, 2L << 30, Used: Lang.Now));
         if (isFirst) First(made.Id);
     }) { Left = TimeSpan.FromSeconds(110), AsksPassword = wish.AsksPassword };
 
@@ -233,7 +248,7 @@ public sealed partial class SampleManager : IManager
     {
         if (StartsLater && seen.Yes.Split(' ').Length == 3)
         {
-            Running[linux.Name] = seen with { Programs = [.. seen.Programs, new("vim notes.txt", "~", "maria", DateTime.Now, 1, [], ["4"])] };
+            Running[linux.Name] = seen with { Programs = [.. seen.Programs, new("vim notes.txt", "~", "maria", Lang.Now, 1, [], ["4"])] };
             return new SampleWork(this, "backup", linux.Name, linux.Id, linux.Folder, "", [("stop", 0, 0.2), ("save", 4L << 30, 6)], _ => { }) { Refuses = Problem.InUse };
         }
         return Saving(linux, remark);
@@ -248,7 +263,7 @@ public sealed partial class SampleManager : IManager
     }
 
     private SampleWork Saving(Target linux, string remark) => new(this, "backup", linux.Name, linux.Id, linux.Folder, "", [("stop", 0, 0.5), ("save", Saves(linux), 6), ("read", Saves(linux), 3)], _ => SavedNow(linux, remark));
-    private void SavedNow(Target linux, string remark) { Keep(linux.Name, Row(linux).System, new("", DateTime.Now, Saves(linux), remark)); Change(linux, row => row with { Asks = BackupQuestion.None }); }
+    private void SavedNow(Target linux, string remark) { Keep(linux.Name, Row(linux).System, new("", Lang.Now, Saves(linux), remark)); Change(linux, row => row with { Asks = BackupQuestion.None }); }
     private void Change(Target linux, Func<LinuxRow, LinuxRow> how) { int at = all.FindIndex(row => row.Linux.Id == linux.Id); if (at >= 0) all[at] = how(all[at]); Tell(); }
     private long Saves(Target linux) => LastOf(linux.Name)?.Bytes ?? Row(linux).Bytes / 5;
     public IWork GoBack(Target linux, Saved backup, LinuxUse seen) => new SampleWork(this, "go-back", linux.Name, linux.Id, linux.Folder, "", [("look", 0, 0.1), ("check", backup.Bytes, 1), ("stop", 0, 0.5), ("create", 0, 1.5), ("switch", 0, 0.2), ("save", Saves(linux), 3), ("old-remove", 0, 0.3)], _ => SavedNow(linux, "")) { Failed = Marks(backup) };
@@ -358,7 +373,7 @@ public sealed partial class SampleManager : IManager
         Tell();
         return () => { unfinished.Remove(work); all.Insert(at, was with { Linux = was.Linux with { Id = Guid.NewGuid() } }); Tell(); };
     }
-    private void Comes(string name, string folder, string system, long bytes) => all.Add(new(Of(name, folder), RowNow.Ready, system, bytes, Used: DateTime.Now));
+    private void Comes(string name, string folder, string system, long bytes) => all.Add(new(Of(name, folder), RowNow.Ready, system, bytes, Used: Lang.Now));
     public IWork Beside(Saved backup, string name, string folder) => new SampleWork(this, "restore", name, Guid.NewGuid(), folder, "maria", [("create", 0, 3), ("try", 0, 1)], _ => Comes(name, folder, backup.System, backup.IsDisk ? backup.Bytes : backup.Bytes * 3)) { Failed = Marks(backup) };
     public IWork Shrink(Target linux, bool clean, LinuxUse seen) => Doing("shrink", linux, ("clean", 0, 1), ("shrink", 0, 3));
     public IWork Remove(Target linux, string typed, LinuxUse seen) => new SampleWork(this, "remove", linux.Name, linux.Id, linux.Folder, "", [("look", 0, 0.2), ("remove", 0, 1)], _ => all.RemoveAll(row => row.Linux.Id == linux.Id));
@@ -367,7 +382,11 @@ public sealed partial class SampleManager : IManager
     public IWork TakeOut(Saved backup, IReadOnlyList<string> paths, string folder) { TakenTo = folder; return Taking(backup.Linux, folder, new() { ["files"] = "9", ["renamed"] = "3", ["skipped"] = "1" }); }
     public IWork PutBack(Target linux, Saved backup, IReadOnlyList<string> paths, string name) { TakenTo = name; return Taking(linux.Name, Home + "/" + name, new() { ["files"] = "9", ["renamed"] = "0", ["skipped"] = "0", ["into"] = Home + "/" + name }); }
     private SampleWork Taking(string linux, string folder, Dictionary<string, string> result) => new(this, "take-out", linux, all.FirstOrDefault(row => row.Name == linux)?.Linux.Id ?? Guid.NewGuid(), folder, "maria", [("take", 80L << 20, 3), ("name", 0, 0.1)], _ => Done.Add("take-out " + linux)) { Result = result };
-    public IWork Add(FoundLinux found, string name, bool asCopy, string folder = "") => new SampleWork(this, found.IsDisk ? asCopy ? "bring-disk" : "add-disk" : "restore", name, Guid.NewGuid(), Goes(found, name, asCopy, folder), "maria", [("copy", found.Bytes, 3), ("add", 0, 1), ("try", 0, 1)], _ => { Found.Remove(found); Comes(name, Goes(found, name, asCopy, folder), found.System, found.Bytes); });
+    public IWork Add(FoundLinux found, string name, bool asCopy, string folder = "")
+    {
+        CameAsCopy = asCopy;
+        return new SampleWork(this, found.IsDisk ? asCopy ? "bring-disk" : "add-disk" : "restore", name, Guid.NewGuid(), Goes(found, name, asCopy, folder), "maria", [("copy", found.Bytes, 3), ("add", 0, 1), ("try", 0, 1)], _ => { Found.Remove(found); Comes(name, Goes(found, name, asCopy, folder), found.System, found.Bytes); });
+    }
     private static string Goes(FoundLinux found, string name, bool asCopy, string folder) => found.IsDisk && !asCopy ? System.IO.Path.GetDirectoryName(found.File)! : folder.Length > 0 ? folder : @"C:\Linux\" + name;
     public LinuxUpdates Waiting = new(31, 84L << 20, Some.Updates);
     public Task<LinuxUpdates> Updates(Target linux, CancellationToken stop) => Task.FromResult(Waiting);
@@ -462,7 +481,7 @@ public sealed partial class SampleManager : IManager
         }
         // As in the app, the list says the same as the check.
         if (row is not null && Ill.GetValueOrDefault("starts") is { Code: not Problem.ReadOnly } cause) Change(row.Target, now => now with { Now = RowNow.Broken, Cause = cause });
-        LastCheck = new(DateTime.Now, row?.Linux.Id ?? Guid.Empty, row?.Name ?? "", found);
+        LastCheck = new(Lang.Now, row?.Linux.Id ?? Guid.Empty, row?.Name ?? "", found);
         Done.Add("check " + LastCheck.Name);
         Tell();
         return LastCheck;
@@ -524,6 +543,7 @@ internal sealed class SampleWork(SampleManager manager, string kind, string name
     public string Folder => folder;
     public string User => user;
     public TimeSpan? Left { get; init; }
+    public long Kept { get; set; }
     public bool AsksPassword { get; init; }
     /// <summary>For a copy and a fresh one, which have another name than the Linux that they come from.</summary>
     public string NewName { get; init; } = "";
@@ -543,6 +563,16 @@ internal sealed class SampleWork(SampleManager manager, string kind, string name
         // From here on the new one takes the place of the old, and the work can only be finished.
         Now = Now with { State = state, Steps = [.. now], CanGiveUp = !now.Any(step => step.Id == "switch" && step.State != StepState.Waiting) };
         Changed?.Invoke(Now);
+    }
+
+    /// <summary>It waits for something that it can't hurry: "internet", "server", "wsl" or "download". Empty goes on.</summary>
+    public void Waits(string what) { Now = Now with { WaitsFor = what }; Changed?.Invoke(Now); }
+
+    /// <summary>It was begun before this start of the app, and it ended like this.</summary>
+    public SampleWork Ended(JobState state, Problem? cause = null)
+    {
+        Now = Now with { State = state, Steps = [.. now], ProblemCode = cause?.Code ?? "", ProblemDetail = cause?.Detail ?? "", Facts = cause?.Facts };
+        return this;
     }
 
     private bool IsHeld(string id, double share) => manager.Hold is var (at, to) && at == id && share >= to;
@@ -579,7 +609,7 @@ internal sealed class SampleWork(SampleManager manager, string kind, string name
                 if (IsHeld(id, passed / seconds))
                 {
                     manager.Moves(false);
-                    manager.Held = id;
+                    (manager.Held, manager.HeldWork) = (id, this);
                     try { while (IsHeld(id, passed / seconds)) await Task.Delay(50, stop); } finally { manager.Moves(true); manager.Held = ""; }
                 }
                 await Task.Delay((int)(100 / SampleManager.Pace), stop);
@@ -604,7 +634,7 @@ internal sealed class SampleWork(SampleManager manager, string kind, string name
 /// <summary>A home folder as many have one.</summary>
 internal sealed class SampleFiles : IBackupFiles
 {
-    private static readonly DateTime day = DateTime.Today.AddDays(-4);
+    private static readonly DateTime day = Lang.Now.Date.AddDays(-4);
     public string Home => "/home/maria";
     public string Into => @"D:\Downloads";
     public IReadOnlyList<BackupItem> In(string folder) => folder == Home

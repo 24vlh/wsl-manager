@@ -55,13 +55,13 @@ internal sealed class TestWindow : IDisposable
 
     public Jsy.Desktop.Testing.TestWindow.Node? Find(string name, ControlType? type = null)
     {
-        var peer = All().FirstOrDefault(peer => IsNamed(peer, name) && (type is null || "ControlType." + peer.GetAutomationControlType() == type.ProgrammaticName));
+        var peer = Called(name, peer => type is null || "ControlType." + peer.GetAutomationControlType() == type.ProgrammaticName);
         return peer is null ? null : new(peer.GetName(), peer.GetAutomationControlType().ToString(), peer.GetItemStatus(), peer.IsEnabled(), [.. (peer.GetChildren() ?? []).Select(child => child.GetName())]);
     }
 
     public void Invoke(string name)
     {
-        var peer = All().FirstOrDefault(peer => IsNamed(peer, name) && peer.GetPattern(PatternInterface.Invoke) is IInvokeProvider) ?? throw new InvalidOperationException($"There is no button \"{name}\".");
+        var peer = Called(name, peer => peer.GetPattern(PatternInterface.Invoke) is IInvokeProvider) ?? throw new InvalidOperationException($"There is no button \"{name}\".");
         // As for a screen reader, a switched-off button is no button.
         if (!peer.IsEnabled()) throw new ElementNotEnabledException($"\"{name}\" is switched off.");
         ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
@@ -99,7 +99,12 @@ internal sealed class TestWindow : IDisposable
         peer.ResetChildrenCache();
         foreach (var child in peer.GetChildren() ?? []) foreach (var one in Below(child)) yield return one;
     }
-    private static bool IsNamed(AutomationPeer peer, string name) => peer.GetName().Replace('\u00a0', ' ') == name.Replace('\u00a0', ' ');
+    private static bool IsNamed(AutomationPeer peer, string name) => Plain(peer.GetName()) == Plain(name);
+    private static string Plain(string name) => name.Replace('\u00a0', ' ');
+
+    /// <summary>The button of a settings line says its line too, "Open, Licence", and "Open" finds it when nothing has just this name. The same as in TestWindow.</summary>
+    private static AutomationPeer? Called(string name, Func<AutomationPeer, bool> fits) => All().FirstOrDefault(peer => IsNamed(peer, name) && fits(peer))
+        ?? All().FirstOrDefault(peer => peer.GetAutomationControlType() == AutomationControlType.Button && Plain(peer.GetName()).StartsWith(Plain(name) + ", ", StringComparison.Ordinal) && fits(peer));
 
     /// <summary>Closing during work asks first. A window whose question nobody answers would stay for the next check, which would then press the buttons of this one.</summary>
     public void Dispose()

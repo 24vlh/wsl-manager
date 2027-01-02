@@ -236,7 +236,7 @@ public sealed partial class Manager : IManager, IDisposable
     public Task<FoundLinux> Recognise(string file, CancellationToken stop) => Task.Run(async () =>
     {
         var found = await engine.Recognise(file, stop).ConfigureAwait(false);
-        return new FoundLinux(found.File, found.Name, Called.Words(found.System, found.Release), found.Made.ToLocalTime(), found.Bytes, found.IsDisk, found.ProblemCode, found.IsForeign, found.Proof);
+        return new FoundLinux(found.File, found.Name, Called.Words(found.System, found.Release), found.Made.ToLocalTime(), found.Bytes, found.IsDisk, found.ProblemCode, found.IsForeign, found.Proof, found.IsDisk ? engine.Files.Account(found.File) : "");
     }, stop);
 
     private sealed record FilesOf(BackupFiles All, string Into) : IBackupFiles
@@ -265,7 +265,7 @@ public sealed partial class Manager : IManager, IDisposable
         {
             var list = engine.Wsl.List();
             return [.. now.Disks.Values.Where(disk => disk.IsUncertain && File.Exists(disk.File) && list.All(linux => !Engine.SameFolder(linux.Disk, disk.File))).OrderBy(disk => !disk.IsDeleted).ThenByDescending(disk => disk.Changed)
-                .Select(disk => new LostDisk(disk.File, LostName(disk), disk.Changed.ToLocalTime(), disk.Bytes, disk.IsDeleted, disk.From))];
+                .Select(disk => new LostDisk(disk.File, LostName(disk), disk.Changed.ToLocalTime(), disk.Bytes, disk.IsDeleted, disk.From, disk.Holds == DiskHolds.Damaged))];
         }, stop).ConfigureAwait(false);
     }
 
@@ -321,7 +321,7 @@ public sealed partial class Manager : IManager, IDisposable
     {
         var list = engine.Wsl.List();
         var free = disks.Where(disk => list.All(linux => !Engine.SameFolder(linux.Disk, disk.File))).ToArray();
-        FoundLinux Disk(FoundDisk disk, string name) => new(disk.File, name, Called.Words(disk.System, disk.Release), disk.Changed.ToLocalTime(), disk.Bytes, true, IsForeign: Engine.IsForeign(disk.File));
+        FoundLinux Disk(FoundDisk disk, string name) => new(disk.File, name, Called.Words(disk.System, disk.Release), disk.Changed.ToLocalTime(), disk.Bytes, true, IsForeign: Engine.IsForeign(disk.File), Account: disk.Account);
         var known = free.Where(disk => disk.Name.Length > 0).Select(disk => Disk(disk, disk.Name))
             .Concat(engine.Backups().Where(backup => backup is { IsAway: false, IsDisk: false }).Select(backup => new FoundLinux(backup.File, backup.Name, Called.Words(backup.System, backup.Release), backup.Made.ToLocalTime(), backup.Bytes, false, backup.IsDamaged ? Problem.BackupDamaged : "", backup.IsForeign, backup.Proof)))
             .Where(one => list.All(linux => !linux.Name.Equals(one.Name, StringComparison.OrdinalIgnoreCase)))
@@ -626,6 +626,7 @@ internal sealed class EngineWork : IWork
     public bool GoesOn => manager.GoesOn(job.Note.Id);
     public event Action<JobProgress>? Changed;
     public TimeSpan? Left { get; private set; }
+    public long Kept => IsRunning ? 0 : job.Kept;
 
     public async Task Run(CancellationToken stop)
     {

@@ -45,15 +45,15 @@ public sealed record BackupPlan(string Folder, DayOfWeek? Day, int Keep, DateTim
 /// <summary>What takes the room of one Linux on the drive. Empty was given back by Linux and not yet by its disk file. Packages can be downloaded again.</summary>
 public sealed record Room(long Disk, long Empty, long Packages);
 
-/// <summary>A disk or a backup on the drives of this PC that no Linux of the list has. Problem is the code why it can't be used. IsForeign is one that this app didn't make.</summary>
-public sealed record FoundLinux(string File, string Name, string System, DateTime Made, long Bytes, bool IsDisk, string Problem = "", bool IsForeign = false, Proof Proof = Proof.Own)
+/// <summary>A disk or a backup on the drives of this PC that no Linux of the list has. Problem is the code why it can't be used. IsForeign is one that this app didn't make. Account is the other account of this PC that the disk belongs to.</summary>
+public sealed record FoundLinux(string File, string Name, string System, DateTime Made, long Bytes, bool IsDisk, string Problem = "", bool IsForeign = false, Proof Proof = Proof.Own, string Account = "")
 {
     /// <summary>As for <see cref="Saved.NeedsYes"/>.</summary>
     public bool NeedsYes => IsForeign || Proof == Proof.None && !IsDisk;
 }
 
 /// <summary>A disk that no Linux of the list has and that can't be used as it is. From is where a deleted one was. It is empty when Windows doesn't say it.</summary>
-public sealed record LostDisk(string File, string Name, DateTime Changed, long Bytes, bool IsDeleted, string From = "");
+public sealed record LostDisk(string File, string Name, DateTime Changed, long Bytes, bool IsDeleted, string From = "", bool IsDamaged = false);
 
 /// <summary>A tool that can be added to a Linux. The words are the app's, by the ID.</summary>
 /// <param name="Name">What people call it, with the version that it has or would have.</param>
@@ -131,6 +131,8 @@ public interface IWork
 
     /// <summary>About how long until everything is finished, not only the present step. Null while nobody can say.</summary>
     TimeSpan? Left { get; }
+    /// <summary>How large the unfinished file is that it keeps for going on. 0 while it runs, and when it keeps none.</summary>
+    long Kept { get; }
     Task Run(CancellationToken stop);
     Task GiveUp(CancellationToken stop);
 }

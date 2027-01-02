@@ -4,8 +4,8 @@ using System.Text;
 
 namespace WslManager;
 
-/// <summary>Whether a Linux lies on a virtual disk. Unreadable says nothing about it: somebody else uses the disk, or it is made in a way that this app can't read.</summary>
-public enum DiskHolds { Unreadable, Linux, Other }
+/// <summary>Whether a Linux lies on a virtual disk. Unreadable says nothing about it: somebody else uses the disk, or it is made in a way that this app can't read. Damaged: the end of the file is missing, and it holds a Linux or nobody can tell any more.</summary>
+public enum DiskHolds { Unreadable, Linux, Other, Damaged }
 
 /// <summary>
 /// Looks into the disk of a Linux without starting it: is a system there, and which one. The file is only read, nothing is connected and nobody is asked for rights.
@@ -16,17 +16,20 @@ internal sealed class LinuxDisk : IDisposable
 {
     public static (DiskHolds Holds, string System, string Release) Look(string file)
     {
+        bool isCut = false;
         try
         {
             using var disk = new LinuxDisk(file);
+            isCut = disk.IsCut();
+            disk.ReadFileSystem();
             if (!disk.IsLinuxDisk) return (DiskHolds.Other, "", "");
             // A data disk has the same file system. Only a system has people who can log in.
             if (disk.Find("etc/passwd") is null) return (DiskHolds.Other, "", "");
             string about = disk.Text("usr/lib/os-release") ?? disk.Text("etc/os-release") ?? "";
             var (system, release) = SystemFacts.Read(about);
-            return (DiskHolds.Linux, system, release);
+            return (isCut ? DiskHolds.Damaged : DiskHolds.Linux, system, release);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or OverflowException) { return (DiskHolds.Unreadable, "", ""); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or OverflowException) { return (isCut ? DiskHolds.Damaged : DiskHolds.Unreadable, "", ""); }
     }
 
     // ---- The virtual disk
@@ -52,11 +55,34 @@ internal sealed class LinuxDisk : IDisposable
             partsInChunk = (1L << 23) * BinaryPrimitives.ReadUInt32LittleEndian(sector) / part;
             if (partsInChunk <= 0) throw new InvalidDataException("No chunk");
             size = BinaryPrimitives.ReadInt64LittleEndian(Vhdx.Item(file, Size, 8));
-            ReadFileSystem();
         }
         catch { file.Dispose(); throw; }
     }
     public void Dispose() => file.Dispose();
+
+    /// <summary>
+    /// A block that was written lies behind the end of the file, so the file was cut off, for example by a copy that broke. Windows refuses such a disk.
+    /// A thin disk is none: its blocks that nobody wrote have no place in the file. While the journal still has to be worked in, the table is not the last word.
+    /// </summary>
+    private bool IsCut()
+    {
+        if (size is <= 0 or > 64L << 40 || Vhdx.HasJournal(file)) return false;
+        long blocks = (size - 1) / part + 1, entries = blocks + (blocks - 1) / partsInChunk, whole = file.Length;
+        if (table + entries * 8 > whole) return true;
+        for (long first = 0; first < entries;)
+        {
+            int count = (int)Math.Min(entries - first, 1 << 17);
+            byte[] some = Vhdx.At(file, table + first * 8, count * 8);
+            for (int i = 0; i < count; i++)
+            {
+                ulong entry = BinaryPrimitives.ReadUInt64LittleEndian(some.AsSpan(i * 8));
+                // Between the blocks of each chunk stands one entry for a map that only a disk on top of another one has.
+                if ((entry & 7) == 6 && (first + i) % (partsInChunk + 1) != partsInChunk && (entry & ~0xFFFFFul) > (ulong)Math.Max(0, whole - part)) return true;
+            }
+            first += count;
+        }
+        return false;
+    }
 
     /// <summary>What Linux would read at this place of its disk. A block that nobody ever wrote is full of zeros.</summary>
     private byte[] Read(long where, int length)

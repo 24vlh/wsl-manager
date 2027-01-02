@@ -57,10 +57,17 @@ internal static class Work
     {
         var now = work.Now;
         string Say(string what) => Lang.Say($"work.{now.Kind}.{what}", now.Name, States.Drive(work.Folder), work.User);
-        string why = now.State == JobState.Failed ? Problems.Say(new Problem(now.ProblemCode, now.ProblemDetail, [.. (now.Facts ?? new Dictionary<string, string>()).Select(fact => (fact.Key, fact.Value))]), now.Name, now.Kind) + " " + Say(Late(now, "failed"))
-            : now.State == JobState.Stopped ? Say(Late(now, "stopped")) : Say("unfinished");
-        return Say(Late(now, "not")) + ". " + why;
+        return Say(Late(now, "not")) + ". " + Why(now, Say);
     }
+
+    /// <summary>Why work is not done: it failed, the person stopped it, or the app or the PC went off. This stays true after a new start of the app.</summary>
+    private static string Why(JobProgress now, Func<string, string> say) => now.State switch
+    {
+        JobState.Failed => Problems.Say(Cause(now), now.Name, now.Kind) + " " + say(Late(now, "failed")),
+        JobState.Stopped => say(Late(now, "stopped")),
+        _ => say("unfinished")
+    };
+    private static Problem Cause(JobProgress now) => new(now.ProblemCode, now.ProblemDetail, [.. (now.Facts ?? new Dictionary<string, string>()).Select(fact => (fact.Key, fact.Value))]);
 
     /// <summary>What the person may do meanwhile, and what is true when they stop it now.</summary>
     public static string Meanwhile(IWork work) => Lang.Say("work.meanwhile", Lang.Say($"work.{work.Now.Kind}.{Late(work.Now, "stopped")}", work.Now.Name, States.Drive(work.Folder), work.User));
@@ -97,9 +104,9 @@ internal static class Work
             Take(end);
             if (end.State == JobState.Failed)
             {
-                var cause = new Problem(end.ProblemCode, end.ProblemDetail, [.. (end.Facts ?? new Dictionary<string, string>()).Select(fact => (fact.Key, fact.Value))]);
+                var cause = Cause(end);
                 if (IsBackup(cause, end) && others is not null) (job.Continue, job.ContinueWords) = (others, Lang.Say("work.others"));
-                throw new WorkFailed(cause, Problems.Say(cause, before.Name, before.Kind) + " " + Say(Late(end, "failed")));
+                throw new WorkFailed(cause, Why(end, Say));
             }
             stop.ThrowIfCancellationRequested();
             job.DoneWords = string.Join(" ", [Say("done"), .. Besides(end), .. NoPassword(work)]);
@@ -109,14 +116,14 @@ internal static class Work
         };
         // A download goes on where it was. Every other step is done from its beginning.
         foreach (var (words, _) in Inside(before)) job.AddStep(Say("step." + words)).StoppedWords = Lang.Say(words == "download" ? "work.step.goeson" : "work.step.again");
-        // It was begun before the app started, so something cut it off. Only a restart of Windows was expected, and after that it goes on.
+        // It was begun before the app started, and it is not done. Only a restart of Windows was expected, and after that it goes on.
         if (!work.GoesOn && before.Steps.Any(step => step.State != StepState.Waiting))
         {
             Fill(job, before with { State = JobState.Stopped }, Say);
             // The one that broke off does not look like those that never began.
             foreach (var (words, steps) in Inside(before))
                 if (steps.Any(step => step.State != StepState.Done)) { job.AddStep(Say("step." + words)).Begin(); break; }
-            job.EndAs(ShownState.Unfinished, Say("unfinished"));
+            job.EndAs(ShownState.Unfinished, Why(before, Say));
         }
         return job;
     }
@@ -148,12 +155,14 @@ internal static class Work
     private static void Fill(ShownJob job, JobProgress now, Func<string, string> say)
     {
         job.StoppedWords = Lang.Say("work.you.stopped", say(Late(now, "stopped")));
+        // Without these words a wait looks as if the app were stuck.
+        job.Say(now is { State: JobState.Running, WaitsFor.Length: > 0 } ? Lang.Say("work.waits." + now.WaitsFor) : "");
         foreach (var (words, steps) in Inside(now))
         {
             var shown = job.AddStep(say("step." + words));
             if (steps.All(step => step.State == StepState.Done))
             {
-                if (shown.State != ShownStep.Complete) shown.End(words == "download" ? Lang.Say("install.checked", Lang.Size(steps[^1].Total)) : "");
+                if (shown.State != ShownStep.Complete) shown.End(words != "download" ? "" : steps[^1].Total > 0 ? Lang.Say("install.checked", Lang.Size(steps[^1].Total)) : Lang.Say("install.there"));
             }
             else if (now.State == JobState.Running && steps.FirstOrDefault(step => step.State == StepState.Running) is { } at)
             {

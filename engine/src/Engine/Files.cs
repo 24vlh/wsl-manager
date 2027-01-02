@@ -139,6 +139,30 @@ public sealed partial class Files(Action<string>? at = null)
 
     /// <summary>The ID that a virtual disk carries in itself. Nothing when it has none or cannot be read now.</summary>
     public string Identity(string disk) => DiskId?.Invoke(disk) ?? Vhdx.Identity(disk);
+
+    public Func<string, string>? AccountOf { get; init; }
+    /// <summary>
+    /// The other account of this PC that made this disk, by its name. Empty when it is of this person, of Windows itself, or of an account that is gone, for example from an earlier Windows.
+    /// Windows gives what an administrator makes to all administrators, so the folder is asked too. Nobody but Windows knows which disks another account has on its list.
+    /// </summary>
+    public string Account(string file)
+    {
+        if (AccountOf is not null) return AccountOf(file);
+        if (!OperatingSystem.IsWindows()) return "";
+        try
+        {
+            using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+            foreach (FileSystemInfo one in (FileSystemInfo[])[new FileInfo(file), new DirectoryInfo(Path.GetDirectoryName(file)!)])
+            {
+                var all = one is FileInfo plain ? (System.Security.AccessControl.FileSystemSecurity)plain.GetAccessControl(System.Security.AccessControl.AccessControlSections.Owner) : ((DirectoryInfo)one).GetAccessControl(System.Security.AccessControl.AccessControlSections.Owner);
+                if (all.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) is not System.Security.Principal.SecurityIdentifier owner || !owner.Value.StartsWith("S-1-5-21-", StringComparison.Ordinal) && !owner.Value.StartsWith("S-1-12-1-", StringComparison.Ordinal)) continue;
+                return owner == me.User ? "" : owner.Translate(typeof(System.Security.Principal.NTAccount)).Value.Split('\\')[^1];
+            }
+        }
+        // An account that is gone has no name any more, and a stick knows no owner.
+        catch (Exception error) when (error is System.Security.Principal.IdentityNotMappedException or IOException or UnauthorizedAccessException or SystemException) { }
+        return "";
+    }
     /// <summary>To compare both ways on a real Windows.</summary>
     public static (string InFile, string FromWindows) Identities(string disk) => (Vhdx.InFile(disk), OperatingSystem.IsWindows() ? Vhdx.FromWindows(disk) : "");
     public Func<string, string>? DiskId { get; init; }

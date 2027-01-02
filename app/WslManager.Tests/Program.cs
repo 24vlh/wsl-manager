@@ -16,6 +16,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] arguments)
     {
+        Steady.Day();
         // The settings show where they are kept, so a picture needs a place that a person could have chosen.
         bool isPicture = arguments is ["review" or "drawn" or "pictures", ..];
         if (isPicture || arguments is ["widths" or "tour", ..]) SampleManager.Pace = 2;
@@ -35,8 +36,8 @@ internal static class Program
             {
                 string share = arguments.ElementAtOrDefault(2) ?? "1/1";
                 int[] own = [.. share.Split('/').Select(int.Parse)];
-                return Review.Take(to, share, started, Screens.Wanted.Where((_, place) => place % own[1] == own[0] - 1)
-                    .Select(screen => (screen.Name, (Func<Pictures>)(() => new Pictures(() => Window(screen.Manager()), (look, text) => (started.Look, started.TextSize) = (look, text))), screen.Open)));
+                return Steady.Pictures(() => Review.Take(to, share, started, Screens.Wanted.Where((_, place) => place % own[1] == own[0] - 1)
+                    .Select(screen => (screen.Name, (Func<Pictures>)(() => new Pictures(() => Window(screen.Manager()), (look, text) => (started.Look, started.TextSize) = (look, text))), screen.Open))));
             }
 
 #if IN_WINE
@@ -78,6 +79,9 @@ internal static class Program
             }
 
             int failed = Run(arguments, before: null, [.. Newer.Checks(Window),
+#if IN_WINE
+                ("Wine shows a font to other threads only when it is whole", WineFonts.AreWholeWhenSeen),
+#endif
                 ("Enter opens the chosen Linux", () =>
                 {
                     var manager = SampleManager.Four(isMissing: false);
@@ -484,7 +488,7 @@ internal static class Program
                     window.Invoke("Find disk");
                     window.Until(() => Says("Looking for it on all drives") && !Says("no other drive has it"), "It does not say that it looks.");
                     window.Until(() => Says("no other drive has it") && !Says("Looking for it on all drives"), "It does not say how the search ended.");
-                    manager.Seeks = row => row with { Now = RowNow.DiskMoved, Found = new FoundDisk(@"E:\Linux\Work\ext4.vhdx", 42L << 30, DateTime.Now, "id", DiskMatch.Same, "Work") };
+                    manager.Seeks = row => row with { Now = RowNow.DiskMoved, Found = new FoundDisk(@"E:\Linux\Work\ext4.vhdx", 42L << 30, Lang.Now, "id", DiskMatch.Same, "Work") };
                     window.Invoke("Find disk");
                     window.Until(() => window.Find("Use it there") is not null && shell.Panel is null, "A disk that came later is not found.");
                 }),
@@ -860,8 +864,8 @@ internal static partial class Screens
         ("AddForeign", () => SampleManager.Four(isMissing: false).WithForeign(), screen => Leads(screen.Wait(300).Press(Say("Add existing…")).Wait(400), "Office")),
         ("HealthNever", () => SampleManager.Four(isMissing: false), screen => Health(screen)),
         ("HealthNow", () => With(SampleManager.Four(isMissing: false), manager => manager.Hold = ("starts", 0)), screen => Health(screen).Press(Say("Check now")).Came()),
-        ("HealthGood", () => SampleManager.Four(isMissing: false).CheckedOn(DateTime.Now.AddHours(-1)), screen => Health(screen)),
-        ("HealthOld", () => SampleManager.Four(isMissing: false).CheckedOn(DateTime.Now.AddDays(-9)), screen => Health(screen)),
+        ("HealthGood", () => SampleManager.Four(isMissing: false).CheckedOn(Lang.Now.AddHours(-1)), screen => Health(screen)),
+        ("HealthOld", () => SampleManager.Four(isMissing: false).CheckedOn(Lang.Now.AddDays(-9)), screen => Health(screen)),
         ("HealthDisk", () => SampleManager.Four(), screen => Health(screen).Press(Say("Check now")).Came()),
         ("HealthMany", () => With(SampleManager.Four(isMissing: false), manager =>
         {
@@ -983,7 +987,7 @@ internal static partial class Screens
 
     /// <summary>The backup from before the update, unfolded in the details of Shop.</summary>
     private static Screen Backup(Screen screen) => Line(Details(screen, "Shop"), BeforeUpdate);
-    public static string BeforeUpdate => Lang.When(DateTime.Today.AddDays(-4).AddHours(18).AddMinutes(5));
+    public static string BeforeUpdate => Lang.When(Lang.Now.Date.AddDays(-4).AddHours(18).AddMinutes(5));
 
     private static void Unfolded(Screen screen) => Backup(screen);
 

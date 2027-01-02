@@ -11,9 +11,9 @@ VERSION = re.search(r'<JsyDesktop [^>]*>(.+?)</JsyDesktop>', (Path(__file__).res
 RELEASE = 'v' + VERSION.partition('.build.')[0]
 # From SHA256SUMS.txt of the release.
 DIGESTS = {
-    'JSY.Desktop.Wpf': '081f2f2242848fccca764c53685e1c3066e9bdbcd8719c263b9736322727cba7',
-    'JSY.Desktop.Testing': '297b74c4ceeca5a8782870deeb4b1df06056030e6ecb68ae8d180dadce750eed',
-    'JSY.Desktop.Administrator': '581386fef895cc736c9b593968bc1c1f9944d3ad221daee786dde0a4544cc0ce',
+    'JSY.Desktop.Wpf': '0333afc0e17a54da1dfb448e447bf112a13414b2c3f48bcd1fb06897843f4be3',
+    'JSY.Desktop.Testing': '72a1cf99ddfb90dc62f88bcb309eac3c119541b68eddb8324884ec446dbe5876',
+    'JSY.Desktop.Administrator': 'f60627398935c2c3c9aa753558c699c71e86b3dbbdb3d0c6773397e4dca758dd',
 }
 
 

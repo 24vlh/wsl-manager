@@ -78,7 +78,7 @@ internal sealed class HealthPage
             string when = Lang.Say(last.Name.Length > 0 ? "health.when" : "health.when.none", Lang.When(last.At), last.Name);
             var wrong = last.Found.Where(finding => finding.IsGood == false).ToArray();
             if (wrong.Length > 0) answer.Show(Answer.No, Lang.Count("health.wrong", wrong.Length), wrong.Length == 1 ? Says(wrong[0], last.Name) : "", check, note: when);
-            else if (DateTime.Now - last.At > Fresh) answer.Show(Answer.Outdated, Lang.Say("health.old"), Lang.Say("health.old.why"), check, note: when);
+            else if (Lang.Now - last.At > Fresh) answer.Show(Answer.Outdated, Lang.Say("health.old"), Lang.Say("health.old.why"), check, note: when);
             else if (last.Of("starts") is { IsGood: null } skipped) answer.Show(Answer.Partly, Lang.Say("health.partly"), Says(skipped, last.Name), check, note: when);
             else answer.Show(Answer.Yes, Lang.Say("health.good"), "", check, note: when);
         }
@@ -183,7 +183,9 @@ internal sealed class HealthPage
         foreach (var one in lost ?? [])
         {
             string size = Lang.Size(one.Bytes), when = Lang.When(one.Changed);
-            disks.Children.Add(one.IsDeleted
+            disks.Children.Add(one.IsDamaged
+                ? new PanelLine("physicalDrive", one.Name, Lang.Say("health.lost.damaged", one.File, size, when), new Command(Lang.Say("saved.show"), () => manager.ShowFile(one.File), "openFolder").Button(Look.Quiet)) { DetailState = State.Caution }
+                : one.IsDeleted
                 ? new PanelLine("delete", one.Name, Lang.Say(one.From.Length > 0 ? "health.lost.bin" : "health.lost.bin.only", States.Drive(one.File), one.From, size, when), new Command(Lang.Say("health.lost.bin.open"), manager.OpenBin, "openFolder").Button())
                 : new PanelLine("physicalDrive", one.Name, Lang.Say("health.lost.unread", one.File, size, when),
                     new Cluster(new Command(Lang.Say("saved.show"), () => manager.ShowFile(one.File), "openFolder").Button(Look.Quiet), new Command(Lang.Say("health.lost.try"), () => window.ShowAdd(one.File), "importFile").Button())));

@@ -96,6 +96,8 @@ foreach ($group in $left) {
     }
     # 99: a picture was not there within 30 seconds, which a busy PC can cause. The part runs once more, and both lines stay in the report.
     if ($one.Process.ExitCode -eq 99 -and $group[0] -notin @(Get-Content $second)) { [IO.File]::AppendAllLines($second, [string[]]@($group[0])); "ONCE MORE $($one.Words)"; continue }
+    # Twice is no chance any more. The run ends with the name of the part, so that nobody takes the pictures for a whole set.
+    if ($one.Process.ExitCode -eq 99) { [Screens]::Back(); throw "TWICE TOO SLOW: $($one.Words). The report says in which screen." }
     [IO.File]::AppendAllLines($did, [string[]]@($group[0])); $done += $group[0]
 }
 if ($planted) { $planted.Kill(); throw 'A window lay over the app on purpose, and nobody noticed it.' }

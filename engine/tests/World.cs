@@ -103,7 +103,7 @@ internal sealed class World : IWsl, IDisposable
     {
         (Moments, CutAt, IsDead) = (0, cutAt, false);
         Where.Clear();
-        return new Engine(In(DataFolder), this, new Files(At) { Room = _ => Room, SameDrive = (_, _) => IsOneDrive, DiskId = Identity, DriveId = Drive, MadeAt = path => File.GetCreationTimeUtc(path).AddSeconds(strangers.Contains(path) ? 60 : 0), Drives = () => Directory.EnumerateDirectories(Root) }, new HttpClient(new Net(this))) { Patience = TimeSpan.FromMilliseconds(5), LinuxPatience = LinuxPatience, ToolFiles = _ => ToolFiles, Uptime = () => (long)(DateTime.UtcNow - Booted).TotalMilliseconds };
+        return new Engine(In(DataFolder), this, new Files(At) { Room = _ => Room, SameDrive = (_, _) => IsOneDrive, DiskId = Identity, AccountOf = file => Account(file), DriveId = Drive, MadeAt = path => File.GetCreationTimeUtc(path).AddSeconds(strangers.Contains(path) ? 60 : 0), Drives = () => Directory.EnumerateDirectories(Root) }, new HttpClient(new Net(this))) { Patience = TimeSpan.FromMilliseconds(5), LinuxPatience = LinuxPatience, ToolFiles = _ => ToolFiles, Uptime = () => (long)(DateTime.UtcNow - Booted).TotalMilliseconds };
     }
 
     public string In(string path) => Path.Combine(Root, path);
@@ -241,6 +241,10 @@ internal sealed class World : IWsl, IDisposable
         return [.. list];
     }
     private readonly Dictionary<Guid, int> going = [];
+    /// <summary>For how many looks at the list a half Linux stays there after a creation that ended early.</summary>
+    public int Tidying = 4;
+    /// <summary>The other account of the PC that a disk belongs to.</summary>
+    public Func<string, string> Account = _ => "";
     /// <summary>The same for the test, also while the power is off.</summary>
     public IReadOnlyList<Linux> All => [.. list];
     public Linux Named(string name) => list.Single(linux => linux.Name == name);
@@ -330,7 +334,7 @@ internal sealed class World : IWsl, IDisposable
             // WSL takes the half one away itself, and its list has it a little longer.
             Eject(made.Disk);
             File.Delete(made.Disk);
-            going[made.Id] = 4;
+            going[made.Id] = Tidying;
             throw;
         }
         attached[made.Disk].Flush();
@@ -590,6 +594,8 @@ internal sealed class World : IWsl, IDisposable
     public bool NeedsStart;
     /// <summary>The account with which GitHub CLI is signed in.</summary>
     public string GitHub = "";
+    /// <summary>Whether Node.js and pnpm are in its Linux.</summary>
+    public bool HasNode = true;
     public string ProjectsTool = "ready\n", ProgramsTool = "ready\n";
     /// <summary>The scripts of "wsl" for Android, browser tests, Codex and Git: what they were asked, what they did, and with what they end.</summary>
     public readonly List<string> Asked = [];
@@ -747,6 +753,7 @@ internal sealed class World : IWsl, IDisposable
         else if (script == Engine.Script("mine.sh")) said = MineTool(linux);
         else if (script == Engine.Script("volumes.sh")) said = VolumesTool(linux, values);
         else if (script == Engine.Script("projects.sh")) said = ProjectsTool;
+        else if (script == Engine.NodeScript) said = HasNode ? "" : "missing\n";
         else if (script == Engine.Script("programs.sh")) said = ProgramsTool;
         else if (script.Contains("wslinfo --networking-mode")) said = Network + "\n";
         else if (script.StartsWith("[ -d /run/systemd/system ]")) said = NeedsStart ? "again\n" : "";

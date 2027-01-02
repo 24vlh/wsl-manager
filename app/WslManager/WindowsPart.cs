@@ -22,9 +22,28 @@ internal sealed class WindowsPanel : AskedPanel
         Body = new Stack([.. lines]);
         var off = new Command(Lang.Say(busy.Length > 0 ? "windows.off.close" : "windows.off"), () => { window.ClosePanel(); return manager.ShutDown(part.Ends); }, "stop") { IsDanger = busy.Length > 0 };
         var update = new Command(Lang.Say(busy.Length > 0 ? "windows.update.close" : "windows.update"), () => window.Follow(manager.UpdateWindows(part.Ends)), "renew") { IsHidden = !isNew, IsDanger = busy.Length > 0 };
+        ((Stack)Body).Children.Insert(0, Occupied(window, off, update));
         // One of them stands out: the update while there is one. It is red when it closes programs.
         var first = busy.Length > 0 ? Look.Danger : Look.Main;
         SetButtons(off.Button(isNew ? Look.Usual : first), update.Button(first));
+    }
+
+    /// <summary>Work that runs would break when WSL goes off. The page says so before, and its buttons come back by themselves when that work has ended.</summary>
+    public static PanelLine Occupied(MainWindow window, params Command[] commands)
+    {
+        var line = new PanelLine("clock", Lang.Say("windows.occupied.title"), "") { DetailState = State.Caution };
+        void Draw()
+        {
+            string? why = window.WhyOccupied();
+            foreach (var command in commands) command.Off = why;
+            line.Detail = why ?? "";
+            line.Visibility = why is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        void Look() => window.Dispatcher.Invoke(Draw);
+        line.Loaded += (_, _) => { window.Drawn += Look; Draw(); };
+        line.Unloaded += (_, _) => { window.Drawn -= Look; };
+        Draw();
+        return line;
     }
 
     /// <summary>One Linux that closes, with what runs in it. One of another program says whose it is.</summary>
@@ -60,9 +79,10 @@ internal sealed class RepairPanel : AskedPanel
     public void Fill(MainWindow window, IManager manager, IReadOnlyList<Ending> ends)
     {
         var busy = ends.Where(ending => !ending.Use.IsFree).ToArray();
-        Body = new Stack([Words.Body(Lang.Say("wslrepair.lead")), new PanelLine("check", Lang.Say("wslrepair.stays"), Lang.Say("wslrepair.stays.why")), new PanelLine("shield", Lang.Say("wslrepair.asks"), Lang.Say("wslrepair.asks.why")),
+        var repair = new Command(Lang.Say(busy.Length > 0 ? "wslrepair.go.close" : "wslrepair.go"), () => window.Follow(manager.RepairWindows(ends)), "maintenance") { IsDanger = busy.Length > 0 };
+        Body = new Stack([WindowsPanel.Occupied(window, repair), Words.Body(Lang.Say("wslrepair.lead")), new PanelLine("check", Lang.Say("wslrepair.stays"), Lang.Say("wslrepair.stays.why")), new PanelLine("shield", Lang.Say("wslrepair.asks"), Lang.Say("wslrepair.asks.why")),
             Words.Section(Lang.Say("wslrepair.ends")), Words.Small(Lang.Say(busy.Length > 0 ? "windows.ends.why" : "wslrepair.ends.none")), .. busy.Select(WindowsPanel.Line)]);
-        SetButtons(new Command(Lang.Say(busy.Length > 0 ? "wslrepair.go.close" : "wslrepair.go"), () => window.Follow(manager.RepairWindows(ends)), "maintenance") { IsDanger = busy.Length > 0 }.Button(busy.Length > 0 ? Look.Danger : Look.Main));
+        SetButtons(repair.Button(busy.Length > 0 ? Look.Danger : Look.Main));
     }
 }
 
@@ -110,8 +130,9 @@ internal sealed class AddPanel : AskedPanel
             form.Check(place.NameField, place.Wrong);
             var copy = form.Submit(Lang.Say(one.IsDisk ? "add.copy" : "add.backup"), () => add(one, place.Name, true, place.Folder), "restore");
             var here = form.Submit(Lang.Say("add.here"), () => add(one, place.Name, false, ""), "connection");
-            return new Stack(States.Trust(one), Words.Small(Lang.Say(one.IsDisk ? "add.disk.why" : "add.backup.why")), form,
-                one.IsDisk ? new Cluster(here.Button(first), copy.Button(Look.Quiet)) : new Cluster(copy.Button(first)));
+            return new Stack(States.Trust(one), Words.Small(one.Account.Length > 0 ? Lang.Say("add.account.why", one.Account) : Lang.Say(one.IsDisk ? "add.disk.why" : "add.backup.why")), form,
+                // It may be in use there, so it is only read. The engine refuses the other way too.
+                one.Account.Length > 0 ? new Cluster(copy.Button(first)) : one.IsDisk ? new Cluster(here.Button(first), copy.Button(Look.Quiet)) : new Cluster(copy.Button(first)));
         }
 
         List<UIElement> lines = [];

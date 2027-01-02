@@ -5,7 +5,7 @@
     <Version>1.0.0-rc.1</Version>
     <PackedBuild>3</PackedBuild>
     <!-- The release of JSY Desktop that belongs to this version. app/packages.py fetches it and has the digests of its packages. -->
-    <JsyDesktop Condition="'$(JsyDesktop)' == ''">1.0.0-rc.2.build.16</JsyDesktop>
+    <JsyDesktop Condition="'$(JsyDesktop)' == ''">1.0.0-rc.5.build.1</JsyDesktop>
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType>none</DebugType>

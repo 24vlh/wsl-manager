@@ -16,7 +16,7 @@ internal static class Problems
     private static readonly Dictionary<string, string[]> Facts = new()
     {
         [Problem.NameTaken] = ["name"], [Problem.FolderUsed] = ["folder"], [Problem.NoSpace] = ["folder", "free", "needed"], [Problem.DriveGone] = ["folder"],
-        [Problem.DiskInUse] = ["file"], [Problem.BackupDamaged] = ["file"], [Problem.BackupUnknown] = ["file"], [Problem.NotLinux] = ["file"], [Problem.TargetChanged] = ["name"],
+        [Problem.DiskInUse] = ["file"], [Problem.OtherAccount] = ["account"], [Problem.BackupDamaged] = ["file"], [Problem.BackupUnknown] = ["file"], [Problem.NotLinux] = ["file"], [Problem.TargetChanged] = ["name"],
         [Problem.TargetBusy] = ["name"], [Problem.DiskMissing] = ["name"], [Problem.FirstGeneration] = ["name"], [Problem.NoAnswer] = ["seconds"], [Problem.ToolMissing] = ["name", "tool"],
         [Problem.PasswordMissing] = ["user"], [Problem.InUse] = ["name"], [Problem.ChangedMeanwhile] = ["name"], [Problem.BelongsTo] = ["name", "owner"], [Problem.OtherFiles] = ["folder", "count"],
         [Problem.NoTools] = ["system", "systems"], [Problem.NoUpdates] = ["name"], [Problem.ToolsBusy] = ["name"], [Problem.LinuxFull] = ["name"], [Problem.SettingsForeign] = ["file"], [Problem.ChecksumUnreadable] = ["file"], [Problem.NotTrusted] = ["file"], [Problem.BackupThere] = ["file"],

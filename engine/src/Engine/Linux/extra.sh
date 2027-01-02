@@ -1,6 +1,8 @@
 # Runs one of the other scripts of the project "wsl": for Git, Android, browser tests and Codex. extra.sh SCRIPT WORDS, or extra.sh stop
 # The engine puts their files before this line, packed as text, into the function "files". What the script says goes on, each line after the word "line".
 # At the end comes the reason in the script's own words, and the same number for it that the scripts for the tools have.
+# Only a login shell knows where Node.js and what pnpm adds lie, for example Codex, and this is none.
+PATH=/usr/local/bin:/usr/local/share/pnpm/bin:$PATH; export PATH
 command -v bash >/dev/null || { echo "missing bash"; exit 3; }
 (
 mark=/run/wsl-manager-extra.pid

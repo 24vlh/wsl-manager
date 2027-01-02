@@ -456,7 +456,10 @@ try {
             Start-Sleep 4; Picture '64-password-set'; Is 'the login has a password' ((& wsl.exe -d Debian -u root --exec passwd -S $who | Out-String) -match "$who P ") (& wsl.exe -d Debian -u root --exec passwd -S $who | Out-String)
         }
         Part 'Its files in Windows Explorer' {
-            Menu 'Debian' 'Its files in Windows Explorer'; Start-Sleep 6; Picture '65-explorer'; $open = @((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.LocationURL }); Is 'Windows shows them' ([bool]($open -match 'Debian')) ($open -join ', '); (New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }
+            Menu 'Debian' 'Its files in Windows Explorer'; $till = $clock.Elapsed.TotalSeconds + 60
+            # Explorer takes its time at the first folder of a Linux, so its window is waited for and not a number of seconds.
+            do { Start-Sleep 1; $open = @((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.LocationURL }) } until ($open -match 'Debian' -or $clock.Elapsed.TotalSeconds -gt $till)
+            Start-Sleep 1; Picture '65-explorer'; Is 'Windows shows them' ([bool]($open -match 'Debian')) ($open -join ', '); (New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }
         }
         Part 'Developer tools' {
             # In a Linux that has no compiler yet. After the complete setup Debian has everything.
@@ -700,7 +703,7 @@ try {
             Tools 'Sign in to GitHub*'; $null = Until 'Nobody is signed in' 40; Picture '95-github'; $before = @(Get-Process -Name wsl -ErrorAction SilentlyContinue).Count; Press 'Sign in to GitHub'; Start-Sleep 10; Picture '95-github-window'
             Is 'a window of Linux shows the code' (@(Get-Process -Name wsl -ErrorAction SilentlyContinue).Count -gt $before); $null = & wsl.exe -d Debian -u root --exec pkill -x gh; Is 'when it is closed it says so' (Until 'closed before the end' 40) ((Texts) -join ' | '); Picture '95-github-closed'
         }
-        Part 'Codex' { Tools 'Try Codex*'; $null = Until 'Codex' 60; Start-Sleep 20; Picture '96-codex'; Say ((Texts) -join ' | ') }
+        Part 'Codex' { Tools 'Try Codex*'; $null = Until 'Codex' 60; Start-Sleep 20; Picture '96-codex'; Is 'the Codex that the app added is found' (-not ((Texts) -match 'not on PATH')) ((Texts) -join ' | ') }
         Part 'Installed programs' { Tools 'Installed programs*'; Is 'they are listed' (Until ' of * programs' 90) ((Texts) -join ' | '); Start-Sleep 2; Picture '97-programs' }
         Say "      wrong lines in the log: $(@((Log) -match 'Error|Exception|Unexpected').Count)"; (Log) -match 'Error|Exception|Unexpected' | Select-Object -Last 20 | ForEach-Object { Say "      $_" }
     }

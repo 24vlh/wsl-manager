@@ -214,6 +214,9 @@ public abstract class Job
                 Note.State == JobState.Done ? Tells.Where(Note.Facts.ContainsKey).ToDictionary(name => name, name => Note.Facts[name]) : null);
     }
 
+    /// <summary>How large the unfinished file is that a stopped or failed job keeps, so that it can go on from there. It goes when the job is given up.</summary>
+    public virtual long Kept => 0;
+
     // ---- What every job needs
 
     /// <summary>The Linux of the plan, as it is now. When its ID, name or folder changed since the person said yes, nothing is done.</summary>

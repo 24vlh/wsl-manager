@@ -74,8 +74,20 @@ public sealed partial class Engine
     public Job AddAndroid(Target target, bool update = false) => Add("android", [.. Of(Known(target)), ("update", update ? "1" : "")]);
 
     /// <summary>The projects for Node.js that the login of a Linux can read, in its home folder and in folders of its own at the top.</summary>
-    public async Task<IReadOnlyList<WebProject>> Projects(Target target, CancellationToken stop = default) =>
-        [.. (await Short(target, "", Script("projects.sh"), [], stop).ConfigureAwait(false)).Split('\n').Select(line => line.Split('\t')).Where(line => line is ["project", _, _, _]).Select(line => new WebProject(line[1], line[2], line[3])).OrderBy(one => one.Folder, StringComparer.Ordinal)];
+    public async Task<IReadOnlyList<WebProject>> Projects(Target target, CancellationToken stop = default)
+    {
+        await NeedNode(Known(target), stop).ConfigureAwait(false);
+        return [.. (await Short(target, "", Script("projects.sh"), [], stop).ConfigureAwait(false)).Split('\n').Select(line => line.Split('\t')).Where(line => line is ["project", _, _, _]).Select(line => new WebProject(line[1], line[2], line[3])).OrderBy(one => one.Folder, StringComparer.Ordinal)];
+    }
+
+    /// <summary>The same places as in extra.sh.</summary>
+    internal const string NodeScript = "PATH=/usr/local/bin:/usr/local/share/pnpm/bin:$PATH\nfor tool in node pnpm; do command -v \"$tool\" >/dev/null || { echo missing; break; }; done\n";
+
+    /// <summary>A project for browser tests needs Node.js and pnpm. That is said before minutes of installing, not after them. Who adds pnpm with this app gets Node.js with it.</summary>
+    internal async Task NeedNode(Linux linux, CancellationToken stop)
+    {
+        if ((await Ask(linux.Id, "root", NodeScript, [], stop).ConfigureAwait(false)).Trim() == "missing") throw new Problem(Problem.ToolMissing, "", ("name", linux.Name), ("tool", "pnpm"));
+    }
 
     /// <summary>A browser for tests with its libraries, and in a project that uses Playwright also the browsers that Playwright wants.</summary>
     /// <param name="project">Its folder in Linux.</param>
@@ -173,7 +185,8 @@ internal sealed partial class AddExtra(Engine engine, Note note) : LinuxJob(engi
     [
         new("install", async stop =>
         {
-            Same(Old);
+            var now = Same(Old);
+            if (!IsAndroid) await Engine.NeedNode(now, stop).ConfigureAwait(false);
             await Quiet().ConfigureAwait(false);
             var asked = stop.Register(() => _ = Quiet());
             try

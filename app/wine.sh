@@ -17,8 +17,8 @@ to=(); mode=("$@"); many=${MANY:-$((parts * 4))}
 case "${1:-}" in widths) mode=(widths);; pictures) mkdir -p "$2"; to=(-v "$(realpath "$2"):/out"); mode=(drawn /out);;
   review) mkdir -p "$2"; to=(-v "$(realpath "$2"):/out"); mode=(review /out); many=${MANY:-120};; esac
 one() { podman run --rm --network none --cap-drop all --security-opt no-new-privileges --memory 3g --memory-swap 3g --pids-limit 1000 -e ONLY_SCREENS="${ONLY_SCREENS:-}" -v "$out/app:/app:ro" "${to[@]}" $image /run.sh "$@" 8>&-; }
-# Once in some hundred starts Wine itself ran at address 0, or WPF found no font at the first window although the image has them. Both causes are open. Such a part runs once more from its beginning, and what the first try said stays in the output. A second fall, and every other fault, counts.
-fell() { grep -aqE 'page fault on execute access to 0+ |FontFamily\.get_FirstFontFamily' "$1"; }
+# On 2 January 2027 WPF found no font for a text box in one of some hundred starts, although the image has them. The cause is open. Such a part runs once more from its beginning, and what the first try said stays in the output. A second fall, and every other fault, counts.
+fell() { grep -aqF 'FontFamily.get_FirstFontFamily' "$1"; }
 # Only when no check had found a fault before the fall, because the second try could hide it. Every fault begins with a word in capitals, such as CUT, KEY or FAILED. The words that are left out here are none.
 found() { grep -aE '^[A-Z]{2,} ' "$1" | grep -avqE '^(REACHED|WANTED|TAKES|ELF|PE) '; }
 # What the computer is like, because a fall can depend on it.

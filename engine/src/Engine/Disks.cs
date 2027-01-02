@@ -17,8 +17,9 @@ public enum DiskMatch { Same, Older, Perhaps }
 /// <param name="System">Which system it holds, from the description beside it or from the disk itself.</param>
 /// <param name="Holds">What the disk itself says.</param>
 /// <param name="IsDeleted">It lies in the recycle bin. It has to be restored there before it can be used.</param>
+/// <param name="Account">The other account of this PC that it belongs to. Empty for every other one.</param>
 /// <param name="From">Where it was before it went into the recycle bin. Empty when Windows wrote nothing about it.</param>
-public sealed record FoundDisk(string File, long Bytes, DateTime Changed, string Identity, DiskMatch Match, string Name = "", bool IsDeleted = false, string System = "", string Release = "", DiskHolds Holds = DiskHolds.Unreadable, string From = "")
+public sealed record FoundDisk(string File, long Bytes, DateTime Changed, string Identity, DiskMatch Match, string Name = "", bool IsDeleted = false, string System = "", string Release = "", DiskHolds Holds = DiskHolds.Unreadable, string From = "", string Account = "")
 {
     /// <summary>A person can be offered this disk. One that can't be read counts only with a description of this app, because it can as well hold only data.</summary>
     public bool IsLinux => !IsDeleted && (Holds == DiskHolds.Linux || Holds == DiskHolds.Unreadable && Name.Length > 0);
@@ -180,7 +181,7 @@ public sealed partial class Engine
         var match = missing is not { Identity.Length: > 0 } ? DiskMatch.Perhaps : now.LastWriteTimeUtc < missing.Changed.AddHours(-2) ? DiskMatch.Older : DiskMatch.Same;
         var about = Description.Read(Path.Combine(Path.GetDirectoryName(file)!, Description.BesideDisk));
         var (holds, system, release) = LinuxDisk.Look(file);
-        return new FoundDisk(file, now.Length, now.LastWriteTimeUtc, identity, match, about?.Name ?? "", IsDeleted(file), about is { System.Length: > 0 } ? about.System : system, about is { Release.Length: > 0 } ? about.Release : release, holds, FromBin(file));
+        return new FoundDisk(file, now.Length, now.LastWriteTimeUtc, identity, match, about?.Name ?? "", IsDeleted(file), about is { System.Length: > 0 } ? about.System : system, about is { Release.Length: > 0 } ? about.Release : release, holds, FromBin(file), Files.Account(file));
     }
 
     /// <summary>A Linux whose disk is missing gets it back from where it lies now. Nothing is copied. When it does not start from there, its entry is as before.</summary>
@@ -226,6 +227,13 @@ public sealed partial class Engine
         if (disk.IsDeleted || !File.Exists(disk.File)) throw new Problem(Problem.DiskMissing, "", ("file", disk.File));
         if (Wsl.List().FirstOrDefault(linux => SameFolder(linux.Disk, disk.File)) is { } owner) throw new Problem(Problem.FolderUsed, "", ("folder", owner.Folder), ("name", owner.Name));
         CheckSame(disk.File, disk.Identity);
+        CheckWhole(disk.File);
+    }
+
+    /// <summary>Windows refuses a disk whose end is missing. It is said before anything is done with it.</summary>
+    internal static void CheckWhole(string file)
+    {
+        if (LinuxDisk.Look(file).Holds == DiskHolds.Damaged) throw new Problem(Problem.DiskDamaged, "", ("file", file));
     }
 
     /// <summary>The disk is the one that the person saw. One that cannot be read, because another program has it, is not another one.</summary>
@@ -242,6 +250,8 @@ public sealed partial class Engine
     {
         string folder = Path.GetDirectoryName(disk.File)!;
         CheckChosen(disk);
+        // Two accounts that write to one disk destroy it. A copy only reads it.
+        if (Files.Account(disk.File) is { Length: > 0 } account) throw new Problem(Problem.OtherAccount, "", ("account", account), ("file", disk.File));
         if (Wsl.List().FirstOrDefault(linux => Inside(linux.Folder, folder) || Inside(folder, linux.Folder)) is { } near) throw new Problem(Problem.FolderUsed, "", ("folder", folder), ("name", near.Name));
     }
 
@@ -287,6 +297,7 @@ internal sealed class UseDisk(Engine engine, Note note) : LinuxJob(engine, note)
         if (File.Exists(Before)) throw new Problem(Problem.TargetChanged, "", ("name", this["name"]), ("now", "there"));
         if (!File.Exists(this["file"])) throw new Problem(Problem.DiskMissing, "", ("file", this["file"]));
         Engine.CheckSame(this["file"], this["identity"]);
+        Engine.CheckWhole(this["file"]);
     }
 
     protected override Task Undo(CancellationToken stop) => Task.CompletedTask;

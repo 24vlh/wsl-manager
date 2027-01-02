@@ -111,7 +111,7 @@ public sealed partial class Engine
         if (!Pack.IsArchive(backup)) throw new Problem(Problem.NotLinux, "", ("file", backup));
         if (!Pack.CanOpen(backup)) throw new Problem(Problem.NeedsLinux, "", ("file", backup));
         long whole = new FileInfo(backup).Length;
-        using var file = new Counted(new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous), bytes => progress?.Invoke(bytes, whole));
+        using var file = new Counted(Pack.Read(backup), bytes => progress?.Invoke(bytes, whole));
         using var files = OpenBackup(backup, file);
         try
         {

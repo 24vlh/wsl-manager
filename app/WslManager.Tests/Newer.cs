@@ -59,8 +59,8 @@ internal sealed class Way : IDisposable
     public void Dispose() => Window.Dispose();
 
     /// <summary>The words as a person reads them. A path has places where it may break, and a number stays with its unit. Nobody sees either.</summary>
-    private static string Plain(TextBlock text) => text.Text.Replace("\u200b", "").Replace("\ufeff", "").Replace('\u00a0', ' ');
-    private static string Plain(CheckBox box) => System.Windows.Automation.AutomationProperties.GetName(box) is { Length: > 0 } name ? name : box.Content as string ?? string.Join(" ", Parts<TextBlock>(box).Select(Plain));
+    internal static string Plain(TextBlock text) => text.Text.Replace("\u200b", "").Replace("\ufeff", "").Replace('\u00a0', ' ');
+    internal static string Plain(CheckBox box) => System.Windows.Automation.AutomationProperties.GetName(box) is { Length: > 0 } name ? name : box.Content as string ?? string.Join(" ", Parts<TextBlock>(box).Select(Plain));
 }
 
 /// <summary>What came to the window for the preview of 1.0.0: everything that the engine can do has its place, and each place is used here as a person uses it.</summary>
@@ -743,11 +743,110 @@ internal static class Newer
                 way.See("Being backed up").See("Opens again afterwards");
                 Check(Opens() is { IsEnabled: false }, "It can be opened.");
                 Check(!way.Says("doesn't start"), "It says that it doesn't start.");
-                way.Menu("Shop", "Backups and details").Title("Shop");
+                // Nothing in its menu that would start it can be pressed, so no message of a failure comes and stays.
+                way.Press("More for Shop").Until(() => way.Window.Find("Backups and details") is not null, "The menu did not open.");
+                foreach (string item in (string[])["Its files in Windows Explorer", "Start Shop", "Developer tools…"]) Check(way.Window.Find(item) is { Enabled: false }, item + " can be pressed.");
+                way.Press("Backups and details").Title("Shop");
                 Check(way.Shell.Panel is { } panel && Parts<Button>(panel).Any(button => button.IsVisible && button.Content as string == "Open" && !button.IsEnabled), "The details open it.");
+                Check(Parts<LineButton>(way.Shell.Panel!).Single(line => line.Title == "Its files in Windows Explorer") is { IsEnabled: false } files && files.Detail.Contains("is being written"), "The details show its files.");
                 way.Manager.Saved();
                 way.Until(() => Opens() is { IsEnabled: true }, "It stays closed.");
                 Check(!way.Says("Being backed up"), "It is still called closed.");
+            }),
+            ("before the first look at the PC nobody says that a search found nothing", () =>
+            {
+                var manager = Screens.With(SampleManager.Four(isMissing: false), one => one.AnswersLater.Add("Look"));
+                using var window = new TestWindow(open(manager));
+                bool Says() => Parts<TextBlock>(window.Window).Any(text => text.IsVisible && Way.Plain(text) == "No Linux has this name");
+                for (int look = 0; look < 12; look++) { window.Wait(TimeSpan.FromMilliseconds(100)); Check(!Says(), "It says so while the list is still read."); }
+                using var way = Begin(_ => { });
+                Parts<TextBox>(way.Shell).First(box => box.IsVisible).Text = "Nobody";
+                way.See("No Linux has this name");
+            }),
+            ("WSL can't be shut down, updated or repaired while work needs Linux, the page says why, and afterwards it can", () =>
+            {
+                using var way = Begin(manager => manager.Hold = ("save", 0.3));
+                way.Press("Back up Ubuntu now").Title("Backing up Ubuntu");
+                way.Until(() => way.Manager.Held == "save", "The backup does not run.");
+                way.All("WSL version and repair…").Title("The part of Windows that runs Linux").See("is still running and needs Linux");
+                Check(Parts<Button>(way.Shell.Panel!).Where(button => button.IsVisible && button.Content is string words && (words.StartsWith("Shut") || words.StartsWith("Close") || words.StartsWith("Update"))).ToArray() is { Length: > 0 } some && some.All(button => !button.IsEnabled), "WSL can be shut down.");
+                way.Line("Repair it…").Title("Repair WSL").See("is still running and needs Linux");
+                Check(way.Window.Find("Close all and repair") is not { Enabled: true }, "It can be repaired.");
+                way.Manager.Hold = null;
+                way.Until(() => !way.Says("is still running and needs Linux") && way.Window.Find("Close all and repair") is { Enabled: true }, "It stays closed after the work has ended.");
+            }),
+            ("the large file of stopped work has a size and can be removed", () =>
+            {
+                using var way = Begin(manager => manager.Hold = ("save", 0.3));
+                way.Press("Back up Ubuntu now").Title("Backing up Ubuntu");
+                way.Until(() => way.Manager.Held == "save", "The backup does not run.");
+                Check(!way.Says("Remove the unfinished file"), "It offers that while the work runs.");
+                var work = way.Manager.HeldWork!;
+                work.Kept = 5L << 30;
+                way.Press("Stop backing up").Title("Ubuntu has no new backup").See("5 GB stay on the drive");
+                way.Line("Remove the unfinished file");
+                way.Until(() => way.Shell.Panel is null, "The page of the work stays.");
+            }),
+            ("a download that is there already is called that, and not 0 bytes", () =>
+            {
+                foreach (bool isThere in (bool[])[true, false])
+                {
+                    var manager = SampleManager.Empty();
+                    (manager.HasDownload, manager.Hold) = (isThere, ("create", 0));
+                    using var window = new TestWindow(open(manager));
+                    window.Until(() => window.Find("Install Ubuntu") is { Enabled: true }, "The first page did not come.");
+                    window.Invoke("Install Ubuntu");
+                    window.Until(() => manager.Held == "create", "The installation does not get to its second step.");
+                    bool Says(string words) => Parts<TextBlock>(window.Window).Any(text => text.IsVisible && Way.Plain(text).Contains(words));
+                    window.Until(() => Says(isThere ? "Already on this PC, complete and unchanged" : "399 MB, complete and unchanged"), "It says something else: " + string.Join(" | ", Parts<TextBlock>(window.Window).Where(text => text.IsVisible).Select(Way.Plain)));
+                    Check(!Says("0 B"), "It says 0 B.");
+                }
+            }),
+            ("work that waits says for what, and says nothing more when it goes on", () =>
+            {
+                using var way = Begin(manager => manager.Hold = ("save", 0.3));
+                way.Press("Back up Ubuntu now").Title("Backing up Ubuntu");
+                way.Until(() => way.Manager.Held == "save", "The backup does not run.");
+                var work = way.Manager.HeldWork!;
+                foreach (var (what, words) in new[] { ("internet", "There is no internet now"), ("server", "The server is busy"), ("wsl", "still tidying up after the last try"), ("download", "Another installation is downloading the same file") })
+                {
+                    work.Waits(what);
+                    way.See(words);
+                    work.Waits("");
+                    way.Until(() => !way.Says(words), "It still says that it waits for " + what);
+                }
+            }),
+            ("after a new start work that failed still says why, and work that somebody stopped is not called cut off", () =>
+            {
+                foreach (var (state, cause, words) in new[] { (JobState.Failed, new Problem(Problem.NoSpace, "", ("folder", @"C:\Linux"), ("needed", "5000000000"), ("free", "1000000000")), "Make room there"), (JobState.Stopped, null, "Everything with a green sign is done and stays.") })
+                {
+                    using var window = new TestWindow(open(SampleManager.Empty().Before(state, cause)));
+                    window.Until(() => window.Find("Continue") is not null, "The installation did not come.");
+                    string said = string.Join(" | ", Parts<TextBlock>(window.Window).Where(text => text.IsVisible).Select(Way.Plain));
+                    Check(said.Contains(words) && !said.Contains("The app or the PC"), $"{state}: {said}");
+                }
+            }),
+            ("a disk of another account of this PC is named, and only a copy of it comes in", () =>
+            {
+                var manager = SampleManager.Empty();
+                manager.Found.Add(new(@"D:\Old PC\Office\ext4.vhdx", "Office", "Debian 13", new DateTime(2026, 11, 15), 6L << 30, true, Account: "Ana"));
+                using var window = new TestWindow(open(manager));
+                bool Says(string words) => Parts<TextBlock>(window.Window).Any(text => text.IsVisible && Way.Plain(text).Contains(words));
+                window.Until(() => Says("It belongs to the account Ana of this PC"), "Nobody says whose it is: " + string.Join(" | ", Parts<TextBlock>(window.Window).Where(text => text.IsVisible).Select(Way.Plain)));
+                // It may still be in use there, so nobody gets it without a tick, and the disk of that account stays as it is.
+                var tick = Parts<CheckBox>(window.Window).Single(box => box.IsVisible);
+                Check(tick.IsChecked == false, "It is chosen from the start.");
+                tick.IsChecked = true;
+                window.Invoke("Bring back 1 Linux");
+                window.Until(() => manager.CameAsCopy is not null, "Nothing comes in.");
+                Check(manager.CameAsCopy == true, "The disk of the other account is used where it lies.");
+            }),
+            ("browser tests without Node.js say so before anything is installed, and lead back after it", () =>
+            {
+                using var way = Begin(manager => { manager.Running.Clear(); manager.HasNode = false; });
+                way.Menu("Test", "Developer tools…").Line("Browser tests…").See("pnpm isn't in Test yet");
+                way.Manager.HasNode = true;
+                way.Press("Add pnpm").Press("Browser tests…").See("Your project gets the browsers");
             }),
             ("a press on Open that comes in the moment the backup begins says what is going on", () =>
             {

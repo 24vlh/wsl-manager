@@ -195,8 +195,9 @@ A job from before the last start of the program is only listed. It goes on when 
 | `access-refused` | Windows does not let the app into a folder. Mostly its protection against ransomware, or a folder of another account. Fact: the folder | Open the page of Windows Security where the person allows the app, then try again |
 | `access-refused` with the fact `own` | The app can save nothing in its own folder, for example below "Program Files". It opens and shows everything, and begins no work, because without a note nobody could go on after an interruption | Move the folder of the app to one that the person made |
 | `read-only` | Linux starts and answers, and nothing in it can be saved. Its disk is full or has errors | A backup first, then shut WSL down and check again. When it stays, an earlier backup |
-| `substitute-network` | The usual network of WSL did not start, so WSL took another one. Pages and servers in Linux can stay unreachable from Windows. Fact: which mode | Shut WSL down and check again. When it stays, restart Windows |
+| `substitute-network` | The usual network of WSL did not start, so WSL took another one. Pages and servers in Linux can stay unreachable from Windows. Fact: which mode | Shut WSL down and check again. When it stays, restart Windows with Restart. That helps often, not every time, and the cause is not known |
 | `needs-login` | This Linux has only root, and the work needs a login of a person | Make one in Linux first |
+| `other-account` | The disk belongs to another account of this PC, which may use it | Bring in a copy |
 | `disk-in-use` | Windows, a virtual machine or another program has this disk connected | Disconnect it there, then go on |
 | `disk-damaged` | Windows cannot read this disk. It is damaged, or it holds no Linux | Another disk, or a backup. Nothing is deleted. For a Linux of the list the window leads to its last backup |
 | `needs-linux` | The archive is packed with xz, zstd or bzip2, which only Linux unpacks | Open it beside and copy the files there |

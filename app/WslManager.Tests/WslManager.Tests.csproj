@@ -6,6 +6,7 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks Condition="'$(InWine)' == 'true'">true</AllowUnsafeBlocks>
     <AssemblyName>Checks</AssemblyName>
     <RootNamespace>WslManager.App.Tests</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -17,7 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Wine has no client for UI Automation. Only a build with -p:InWine=true asks the window itself. -->
-    <Compile Remove="InWine.cs" Condition="'$(InWine)' != 'true'"/>
+    <Compile Remove="InWine.cs;WineFonts.cs" Condition="'$(InWine)' != 'true'"/>
     <ProjectReference Include="../WslManager/WslManager.csproj"/>
     <ProjectReference Include="../../engine/src/Engine/Engine.csproj" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained"/>
     <PackageReference Include="JSY.Desktop.Testing" Version="[$(JsyDesktop)]"/>

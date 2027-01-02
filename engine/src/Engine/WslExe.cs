@@ -260,6 +260,7 @@ public sealed partial class WslExe : IWsl
         using var input = new MemoryStream(Utf8.GetBytes(script.Replace("\r\n", "\n") + $"\necho {Mark}\n"));
         var said = await Run(["--distribution-id", id.ToString("B"), .. who, "--cd", "/", "--exec", "/bin/sh", "-s", "--", .. values], stop, input: input, output: lines).ConfigureAwait(false);
         if (lines is not null) said = said with { Out = lines.All };
+        if (LastWords(said.Code, said.Wrong, said.Out, [user, .. values]) is { Length: > 0 } last) Log?.Invoke("Linux said: " + last);
         int end = said.Out.LastIndexOf(Mark, StringComparison.Ordinal);
         if (said.Code == 0 && end >= 0) return said.Out[..end];
         if (said.Problem.Length > 0) Good(said);
@@ -322,7 +323,7 @@ public sealed partial class WslExe : IWsl
         {
             "WSL_E_DISTRO_NOT_FOUND" => Problem.TargetChanged,
             "WSL_E_NOT_A_LINUX_DISTRO" => Problem.NotLinux,
-            "WSL_E_DISK_CORRUPTED" => Problem.DiskDamaged,
+            "WSL_E_DISK_CORRUPTED" or "ERROR_FILE_CORRUPT" or "0X80070570" or "ERROR_DISK_CORRUPT" or "0X80070571" => Problem.DiskDamaged,
             "ERROR_ALREADY_EXISTS" or "0X800700B7" or "WSL_E_DISTRIBUTION_NAME_ALREADY_EXISTS" => Problem.NameTaken,
             "ERROR_FILE_EXISTS" or "0X80070050" or "WSL_E_INSTALL_PATH_ALREADY_EXISTS" => Problem.FolderUsed,
             "ERROR_DISK_FULL" or "0X80070070" => Problem.NoSpace,
@@ -397,10 +398,47 @@ public sealed partial class WslExe : IWsl
             var line = said.AsSpan(at);
             int narrow = line.IndexOf("\r\n"u8), wide = line.IndexOf("\r\0\n\0"u8);
             if (narrow >= 0 && (wide < 0 || narrow < wide)) line = line[..(narrow + 2)]; else if (wide >= 0) line = line[..(wide + 4)];
-            words.Append(line.Length % 2 == 0 && line.Contains((byte)0) ? Encoding.Unicode.GetString(line).TrimStart('\uFEFF') : Utf8.GetString(line));
             at += line.Length;
+            int plain = Narrow(line);
+            words.Append(Utf8.GetString(line[..plain]));
+            line = line[plain..];
+            // The same the other way round: UTF-16 without a line end, and then a line in UTF-8.
+            int rest = line.EndsWith("\r\n"u8) ? line.LastIndexOf((byte)0) + 1 : line.Length;
+            if (rest % 2 != 0) rest = line.Length;
+            words.Append(rest % 2 == 0 ? Encoding.Unicode.GetString(line[..rest]).TrimStart('\uFEFF') : Utf8.GetString(line[..rest])).Append(Utf8.GetString(line[rest..]));
         }
         return words.ToString();
+    }
+
+    /// <summary>
+    /// How much of a line is UTF-8 before UTF-16 begins. The codes of a console have no line end, so a sentence of Windows can follow them directly.
+    /// The first zero belongs to the first sign of UTF-16 that UTF-8 has too. What stands before it is UTF-8 when it can't be half a sign of UTF-16, or begins with such a code, or is long and has only readable signs.
+    /// </summary>
+    private static int Narrow(ReadOnlySpan<byte> line)
+    {
+        int zero = line.IndexOf((byte)0), before = zero - 1;
+        if (zero < 0) return line.Length;
+        if (before <= 0) return 0;
+        var head = line[..before];
+        if (!System.Text.Unicode.Utf8.IsValid(head) || head.IndexOfAny((byte)'\r', (byte)'\n') >= 0) return 0;
+        return before % 2 == 1 || head.StartsWith("\x1b["u8) || before >= 16 && !head.ContainsAnyInRange((byte)0, (byte)31) ? before : 0;
+    }
+
+    /// <summary>
+    /// Why a script in Linux failed, in its own last words, for the log. Somebody may send that file to a stranger, so names, folders of a person, addresses and keys are taken out.
+    /// Scripts of "wsl" end well in any case and say "ended" with a number. Their reason stands behind "said".
+    /// </summary>
+    /// <param name="values">What was handed to the script. A name of the person can be among it.</param>
+    internal static string LastWords(int code, string wrong, string text, IReadOnlyList<string> values)
+    {
+        string[] Of(string words) => words.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        string[] lines = Of(text);
+        string[] said = lines.LastOrDefault(line => line.StartsWith("ended ", StringComparison.Ordinal)) is { } end && end != "ended 0" ? [.. lines.Where(line => line.StartsWith("said ", StringComparison.Ordinal)).Select(line => line[5..]), end] : [];
+        if (code == 0 && said.Length == 0) return "";
+        string last = string.Join(" / ", Of(wrong).TakeLast(4).Concat(said.TakeLast(5)).Select(line => line.Length > 300 ? line[..300] + "…" : line));
+        foreach (string value in values.Select(value => value.StartsWith("--", StringComparison.Ordinal) ? value.Split('=', 2).ElementAtOrDefault(1) ?? "" : value).Where(value => value.Length > 2).OrderByDescending(value => value.Length))
+            last = Regex.Replace(last, $@"(?<!\w){Regex.Escape(value)}(?!\w)", "…");
+        return Private().Replace(new string([.. last.Where(sign => !char.IsControl(sign))]), static found => found.Groups[1].Value + "…");
     }
 
     /// <summary>What a console was told, without its colours, titles and places. Where the place changes, a new line begins.</summary>
@@ -469,6 +507,7 @@ public sealed partial class WslExe : IWsl
 
     [GeneratedRegex(@"\d+\.\d+\.\d+")] private static partial Regex Number();
     [GeneratedRegex(@"\bWsl/[A-Za-z0-9_/]+")] private static partial Regex ErrorCode();
+    [GeneratedRegex(@"((?:/home/|[\\/]Users[\\/]))[^\\/\s:'""]+|[^\s@<>'""]+@[^\s@<>'""]+|\b[A-Za-z0-9_+=-]{32,}", RegexOptions.IgnoreCase)] private static partial Regex Private();
     [GeneratedRegex(@"\(([45][0-9]{2})\)")] private static partial Regex HttpAnswer();
     [GeneratedRegex(@"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")] private static partial Regex ConsoleCode();
 }

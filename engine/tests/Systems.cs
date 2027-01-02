@@ -33,25 +33,22 @@ internal static class Systems
         var engine = isOnline ? new Engine(Path.Combine(cache, "data"), boxes) : new Engine(Path.Combine(cache, "data"), boxes) { ToolFiles = system => new Dictionary<string, byte[]>(files) { ["system.sh"] = Encoding.UTF8.GetBytes($"SYSTEM_ID={(system switch { Distro.Ubuntu => "ubuntu:26.04", Distro.Debian => "debian:13", _ => "centos:10" })}\nUSED='Grüße $1'\n") } };
         // With the internet each system is there twice, because most of the time goes with waiting for servers.
         var all = Enum.GetValues<Distro>().Where(system => system.ToString().Contains(only, StringComparison.OrdinalIgnoreCase)).SelectMany(system => isOnline ? (List<(Distro, bool)>)[(system, false), (system, true)] : [(system, false)]).ToArray();
-        // Two installations of one system at the same time would write into the same download. So the second box begins when the first one has its Linux.
-        var there = all.Select(one => one.Item1).Distinct().ToDictionary(system => system, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        // Both boxes of one system begin together and need the same download. The engine lets the second one wait for the first.
         await Parallel.ForEachAsync(all, new ParallelOptions { MaxDegreeOfParallelism = 6 }, async (one, _) =>
         {
             var (system, isMore) = one;
             var said = new List<string>();
             void Is(string what, bool right, object? seen = null) { said.Add($"  {(right ? "good " : "WRONG")}  {what}{(right || seen is null ? "" : $"\n         {seen}")}"); if (!right) Interlocked.Increment(ref wrong); }
-            if (isMore) await there[system].Task;
             var clock = Stopwatch.StartNew();
-            try { await (isMore ? More(engine, boxes, system, Is) : isOnline ? Online(engine, boxes, system, Is, there[system].SetResult) : One(engine, boxes, system, Is)); }
+            try { await (isMore ? More(engine, boxes, system, Is) : isOnline ? Online(engine, boxes, system, Is) : One(engine, boxes, system, Is)); }
             catch (Exception error) { Is("this system came to its end", false, error); }
-            finally { there[system].TrySetResult(); }
             lock (boxes) Console.WriteLine($"{system}{(isMore ? ", more tools" : "")}, {clock.Elapsed.TotalSeconds:0} s\n{string.Join("\n", said)}");
         });
         return wrong;
     }
 
     /// <summary>What comes from the internet: the developer tools with the scripts of "wsl", and the updates of each system.</summary>
-    private static async Task Online(Engine engine, Boxes boxes, Distro system, Action<string, bool, object?> Is, Action isThere)
+    private static async Task Online(Engine engine, Boxes boxes, Distro system, Action<string, bool, object?> Is)
     {
         string name = system.ToString();
         async Task Done(Job job)
@@ -65,7 +62,6 @@ internal static class Systems
             if (job.Note.State != JobState.Done) await engine.GiveUp(job);
         }
         await Done(engine.Install(system, name, Path.Combine(boxes.Root, name), "alex", AdminRight.Asks));
-        isThere();
         var linux = Target.Of(boxes.Named(name));
         string Rules() => boxes.Say(linux.Id, "root", "cat /etc/wsl.conf /etc/passwd /etc/shadow /etc/sudoers /etc/sudoers.d/* | sha256sum", [], default).GetAwaiter().GetResult();
         string List(IReadOnlyList<LinuxTool> all) => string.Join(", ", all.Select(tool => $"{tool.Id} {tool.Version} {(tool.IsThere ? "is there" : $"{tool.Bytes / 1e6:0.0} MB")}"));
@@ -115,7 +111,8 @@ internal static class Systems
         Is("and off again, the tools stay", List(await engine.MoreTools(linux)) == List(after), List(await engine.MoreTools(linux)));
         await Done(engine.UpdateTools(linux, ["pnpm", "typescript", "gh"]));
         var codex = await engine.CheckCodex(linux);
-        Is("Codex can be checked: " + codex.Problem, codex.Said.Length > 0, codex.Said);
+        // Nobody is signed in, so Codex itself may say that something is wrong. But it was just added, so it has to be found.
+        Is("the Codex that was just added is found: " + codex.Problem, codex.Said.Length > 0 && !(codex.Problem + codex.Said).Contains("not on PATH"), codex.Said);
         Is("nobody is signed in to GitHub", await engine.GitHubAccount(linux) == "", null);
 
         await Done(engine.AddTools(linux, ["git"]));

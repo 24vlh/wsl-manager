@@ -107,11 +107,13 @@ public sealed class Pack : Stream
     /// <summary>The files in an archive as WSL wants them. This application unpacks its own kind, so that it can check it. WSL unpacks the others itself.</summary>
     internal static Stream Open(string path, Stream file) => Beginning(path).AsSpan().StartsWith(Gzip) ? new GZipStream(file, CompressionMode.Decompress) : file;
 
+    /// <summary>Open a packed file for reading from its beginning to its end. Unpacking asks for 8 KB at a time. Without this room Windows reads each of them by itself, which is fifty times slower.</summary>
+    public static FileStream Read(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous);
+
     /// <summary>Read a packed file to its end and give back the SHA-256 of both. A damaged one throws, also one whose archive has no end.</summary>
     public static async Task<(string Inside, string Outside, Tar Files)> Check(string path, Action<long>? progress, CancellationToken stop)
     {
-        // Unpacking asks for 8 KB at a time. Without this room Windows reads each of them by itself, which is fifty times slower.
-        using var file = new Counted(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous));
+        using var file = new Counted(Read(path));
         using var files = new Counted(new GZipStream(file, CompressionMode.Decompress));
         var tar = new Tar(Tar.AboutLinux);
         byte[] buffer = new byte[1 << 20];

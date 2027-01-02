@@ -92,6 +92,10 @@ internal static partial class Vhdx
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ""; }
     }
 
+    /// <summary>The disk was not closed well, and what its journal holds still has to be written to its place. Windows does that when it opens the disk.</summary>
+    internal static bool HasJournal(FileStream file) => ((int[])[64 << 10, 128 << 10]).Select(at => At(file, at, 64)).Where(head => head.AsSpan(0, 4).SequenceEqual("head"u8)).OrderBy(head => BinaryPrimitives.ReadUInt64LittleEndian(head.AsSpan(8))).LastOrDefault() is not { } last
+        || new Guid(last.AsSpan(48, 16)) != Guid.Empty;
+
     /// <summary>Where the entry with this ID begins. Both tables have entries of 32 bytes that begin with one.</summary>
     private static int? Entry(byte[] table, int first, int count, Guid id)
     {

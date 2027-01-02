@@ -14,7 +14,7 @@ internal static class FirstPages
         {
             var tick = Choice.Tick(one.Name, States.About(one));
             // Another program made it, or a hand. Only the person knows whether it is still used there.
-            tick.IsChecked = !one.IsForeign;
+            tick.IsChecked = !one.IsForeign && one.Account.Length == 0;
             return (Tick: tick, One: one);
         }).ToArray();
         FoundLinux[] Chosen() => [.. ticks.Where(line => line.Tick.IsChecked == true).Select(line => line.One)];

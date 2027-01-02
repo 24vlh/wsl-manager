@@ -188,7 +188,7 @@ internal sealed class PlanPanel : SidePanel
         var fields = tells ? new Form(folder, day, keep) : new Form(folder, day, keep, says);
         BackupPlan Chosen() => now with { Folder = folder.Value, Day = often.Chosen!.Value == -1 ? null : (DayOfWeek)often.Chosen.Value, Cause = null };
         // One that is due already is told above.
-        void Next() => day.Help = isOn && (now.Cause is not null || now.WaitsSince is not null) ? "" : Lang.Say("plan.next", Lang.Culture.DateTimeFormat.GetDayName(Chosen().Next(DateTime.Today).DayOfWeek), Lang.Date(Chosen().Next(DateTime.Today)));
+        void Next() => day.Help = isOn && (now.Cause is not null || now.WaitsSince is not null) ? "" : Lang.Say("plan.next", Lang.Culture.DateTimeFormat.GetDayName(Chosen().Next(Lang.Now.Date).DayOfWeek), Lang.Date(Chosen().Next(Lang.Now.Date)));
         fields.Changed += Next;
         Next();
         // What goes for good is said before the yes.

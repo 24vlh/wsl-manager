@@ -28,7 +28,7 @@ internal static class States
     }
 
     /// <summary>What a person knows a found one by. The name of a foreign one is only a guess, so its folder stands there.</summary>
-    public static string About(FoundLinux one) => Lang.Say(one.IsForeign ? "found.foreign" : one.IsDisk ? "found.disk" : "found.backup",
+    public static string About(FoundLinux one) => (one.Account.Length > 0 ? Lang.Say("found.account", one.Account) + " " : "") + Lang.Say(one.IsForeign ? "found.foreign" : one.IsDisk ? "found.disk" : "found.backup",
         one.System.Length > 0 ? one.System : "Linux", Lang.When(one.Made), Lang.Size(one.Bytes), one.IsForeign ? Path.GetDirectoryName(one.File)! : Drive(one.File));
     /// <summary>A disk or a backup that was found and can't be used, with the reason. It has nothing to press.</summary>
     public static PanelLine Unusable(FoundLinux one) => new(one.IsDisk ? "physicalDrive" : "backup", one.Name, Lang.Say("problem." + one.Problem, Path.GetFileName(one.File))) { DetailState = State.Caution };

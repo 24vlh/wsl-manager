@@ -63,6 +63,8 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
     /// <summary>How large a file of this job is under its name, or under the unfinished one. -1 when it is not there, or when another one is there.</summary>
     private long Size(string path) => (File.Exists(path) ? path : Half(path)) is var one && IsOurs(one) ? new FileInfo(one).Length : -1;
 
+    public override long Kept => Note.Kind is "backup" or "copy-backup" && this["file"] is { Length: > 0 } file && IsOurs(Half(file)) ? new FileInfo(Half(file)).Length : 0;
+
     /// <summary>WSL makes the disk in a folder that was empty, and says nothing about it. So its number is written down as soon as it is there, and until then the moment of the last look.</summary>
     protected void Recognise(string disk)
     {
@@ -207,12 +209,17 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
         try { await command().ConfigureAwait(false); return false; }
         catch (Problem problem) when (problem.Code == Problem.TargetChanged)
         {
-            // It tries for up to ten seconds to delete the half disk.
-            for (int look = 0; Wsl.List().Any(linux => linux.Id == gone.Id); look++)
+            // It tries again and again to delete the half disk, and a slow PC took 20 seconds. One that is ready in the list is no half one, so WSL is not at work on it.
+            try
             {
-                if (look == 50) throw;
-                await Task.Delay(Engine.Patience / 10, stop).ConfigureAwait(false);
+                for (int look = 0; Wsl.List().FirstOrDefault(linux => linux.Id == gone.Id) is { } now; look++)
+                {
+                    if (look == (now.State == LinuxState.Ready ? 50 : 2000)) throw;
+                    if (look == 5) Wait("wsl");
+                    await Task.Delay(Engine.Patience / 10, stop).ConfigureAwait(false);
+                }
             }
+            finally { Wait(""); }
             return true;
         }
     }
@@ -493,7 +500,7 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
         if (Description.Read(Description.BesideBackup(backup)) is { Bytes: > 0 } about && about.Bytes != size) throw new Problem(Problem.BackupDamaged, "", ("file", backup), ("bytes", size.ToString()), ("expected", about.Bytes.ToString()));
     }
 
-    protected static Counted Read(string file, Action<long> progress) => new(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous), progress);
+    protected static Counted Read(string file, Action<long> progress) => new(Pack.Read(file), progress);
     protected Guarded OpenBackup(string backup, Counted file)
     {
         SameSum(backup);
