@@ -10,6 +10,7 @@ Plan.Since  Only the engine needs it, to know when the next backup is due.
 Plan.Last  The window shows the newest backup itself, with its time.
 Plan.IsDue  Only the engine acts on it. The window says since when a backup waits.
 FoundDisk.Holds  The window reads it as IsLinux and IsUncertain.
+LinuxUse.IsHeld  Its own start without a window is no use of it. The list says Running, and a backup starts it again afterwards.
 LinuxUse.Silent  The window reads it as IsKnown and says that nobody can tell what runs.
 LinuxUse.Unknown  It makes such an answer and is nothing to show.
 LinuxUse.Yes  The window hands the whole answer back with the yes of the person.
