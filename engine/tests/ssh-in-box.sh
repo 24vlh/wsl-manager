@@ -24,7 +24,7 @@ if grep -rFq -- "$P" $H/.ssh; then bad 'no passphrase lies there readable'; else
 
 # Two servers on this computer: one that only the other reaches is enough with two ports.
 mkdir -p /run/sshd; ssh-keygen -A >/dev/null; useradd -m deploy 2>/dev/null; usermod -p '*' deploy; mkdir -p ~deploy/.ssh; cp $H/.ssh/id_main.pub ~deploy/.ssh/authorized_keys; chown -R deploy: ~deploy/.ssh; chmod 700 ~deploy/.ssh
-/usr/sbin/sshd -p 2201 -o PasswordAuthentication=no -o PidFile=/run/a.pid; /usr/sbin/sshd -p 2202 -o PasswordAuthentication=no -o PidFile=/run/b.pid
+/usr/sbin/sshd -p 2201 -o PasswordAuthentication=no -o PidFile=/run/a.pid -o LogLevel=DEBUG1 -E /run/a.log; /usr/sbin/sshd -p 2202 -o PasswordAuthentication=no -o PidFile=/run/b.pid -o LogLevel=DEBUG1 -E /run/b.log
 want 'name a server' '^ready' server web-1 127.0.0.1 deploy 2201 id_main - -
 want 'name one behind it' '^ready' server web-2 127.0.0.1 deploy 2202 id_main web-1 -
 want 'a circle is refused' '^no goes-in-circles' server web-1 127.0.0.1 deploy 2201 id_main web-2 web-1
@@ -92,7 +92,7 @@ mv $H/.ssh/plain.pub /tmp/; chmod 644 $H/.ssh/plain; said=$(do_it look); has 'a 
 want 'repair it' '^ready' repair plain; has '  both are right' '^key	plain	open	there	right' "$(do_it look)"
 cp $H/.ssh/work.pub $H/.ssh/plain.pub; has 'a half of another key is named' '^key	plain	open	other' "$(do_it look)"; want '  repair keeps it beside' '^ready' repair plain; has '  the other half stays' before "$(ls $H/.ssh)"
 # Another identity
-printf 'y\n' | ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key >/dev/null; kill "$(cat /run/a.pid)"; sleep 1; /usr/sbin/sshd -p 2201 -o PasswordAuthentication=no -o PidFile=/run/a.pid
+printf 'y\n' | ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key >/dev/null; kill "$(cat /run/a.pid)"; sleep 1; /usr/sbin/sshd -p 2201 -o PasswordAuthentication=no -o PidFile=/run/a.pid -o LogLevel=DEBUG1 -E /run/a.log
 want 'a server with another identity is named' '^said	changed' test web-1
 # Take from elsewhere
 ssh-keygen -q -t ed25519 -N 'from there' -C old@pc -f /tmp/there; B=$(sed 's/$/\r/' /tmp/there | base64 -w0) S='from there' want 'bring in a key with the line ends of Windows' '^ready' take there each; hasnt '  without a fault' '^no' "$said"
@@ -156,4 +156,4 @@ GH
   want 'without the right nothing is added' '^no needs-right' register id_shop maria@shop authentication
   touch /tmp/allowed; want 'with it the key is added' '^registered' register id_shop 'maria@shop' signing; has '  the public half, with its title and its kind' "ssh-key add $H/.ssh/id_shop.pub --title maria@shop --type signing" "$(cat /tmp/added)"
 fi
-[ "$faults" = 0 ] && echo 'everything is right' || { echo "$faults faults"; exit 1; }
+[ "$faults" = 0 ] && echo 'everything is right' || { echo "$faults faults. What the server said at first:"; head -n 40 /run/a.log; exit 1; }

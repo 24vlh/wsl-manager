@@ -59,11 +59,13 @@ internal sealed partial class SshPage
         // Without an entry of its own, ssh tries the usual names, and only GitHub can say which one it takes.
         bool isHub = here.GitHub is { } hub ? hub.Key == name : key is not null && key.Name.StartsWith("id_", StringComparison.Ordinal) && GitHubKeys.Has(here.Hub?.Access, key.Public);
         string who = here.Hub?.Account ?? "";
+        // The name of a server stays as it is written, words at the beginning get a capital letter.
+        string First(string said) => uses.Count == 0 ? char.ToUpper(said[0], Lang.Culture) + said[1..] : said;
         if (isHub) uses.Add(new("GitHub", "code", "GitHub", who.Length > 0 ? Lang.Say("ssh.use.github.who", who) : Lang.Say("ssh.use.github"), Lang.Say("ssh.goes.github"), () => Git(here)));
-        if (isSign) uses.Add(new(Lang.Say("ssh.use.signs"), "signature", Lang.Say("ssh.use.signature"), Lang.Say("ssh.use.signature.why", here.Login), Lang.Say("ssh.goes.signature"), () => Git(here)));
+        if (isSign) uses.Add(new(First(Lang.Say("ssh.use.signs")), "signature", Lang.Say("ssh.use.signature"), Lang.Say("ssh.use.signature.why", here.Login), Lang.Say("ssh.goes.signature"), () => Git(here)));
         foreach (var one in here.Sites.Where(one => one.Key == name && one.Name != GitHubSite)) uses.Add(new(SiteName(one.Name), "code", SiteName(one.Name), Lang.Say("ssh.use.github"), Lang.Say("ssh.goes.site", SiteName(one.Name)), () => Site(here, one.Name)));
         foreach (var one in here.Servers.Where(one => one.Key == name)) uses.Add(new(one.Name, "server", one.Name, StateOf(one) is var now && now.Detail.Length > 0 ? $"{now.Words}. {now.Detail}" : now.Words, Lang.Say("ssh.goes.server", one.Name), () => Show(here, one)));
-        foreach (var one in here.Ssh.Accounts.Where(one => one.Key == name)) uses.Add(new(Lang.Say("ssh.use.folder", Short(here, one.Folder)), "folder", Lang.Say("ssh.use.folder.title", Short(here, one.Folder)), one.Address, Lang.Say("ssh.goes.folder", Short(here, one.Folder)), () => Account(here, one)));
+        foreach (var one in here.Ssh.Accounts.Where(one => one.Key == name)) uses.Add(new(First(Lang.Say("ssh.use.folder", Short(here, one.Folder))), "folder", Lang.Say("ssh.use.folder.title", Short(here, one.Folder)), one.Address, Lang.Say("ssh.goes.folder", Short(here, one.Folder)), () => Account(here, one)));
         return uses;
     }
 
