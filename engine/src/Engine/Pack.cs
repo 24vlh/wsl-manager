@@ -110,7 +110,8 @@ public sealed class Pack : Stream
     /// <summary>Read a packed file to its end and give back the SHA-256 of both. A damaged one throws, also one whose archive has no end.</summary>
     public static async Task<(string Inside, string Outside, Tar Files)> Check(string path, Action<long>? progress, CancellationToken stop)
     {
-        using var file = new Counted(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan | FileOptions.Asynchronous));
+        // Unpacking asks for 8 KB at a time. Without this room Windows reads each of them by itself, which is fifty times slower.
+        using var file = new Counted(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous));
         using var files = new Counted(new GZipStream(file, CompressionMode.Decompress));
         var tar = new Tar(Tar.AboutLinux);
         byte[] buffer = new byte[1 << 20];

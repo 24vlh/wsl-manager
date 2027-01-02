@@ -493,7 +493,7 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
         if (Description.Read(Description.BesideBackup(backup)) is { Bytes: > 0 } about && about.Bytes != size) throw new Problem(Problem.BackupDamaged, "", ("file", backup), ("bytes", size.ToString()), ("expected", about.Bytes.ToString()));
     }
 
-    protected static Counted Read(string file, Action<long> progress) => new(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan | FileOptions.Asynchronous), progress);
+    protected static Counted Read(string file, Action<long> progress) => new(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous), progress);
     protected Guarded OpenBackup(string backup, Counted file)
     {
         SameSum(backup);
