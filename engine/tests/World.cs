@@ -16,6 +16,9 @@ internal sealed class World : IWsl, IDisposable
 {
     public string Root { get; } = Directory.CreateTempSubdirectory("wsl-manager-").FullName;
     private readonly List<Linux> list = [];
+    /// <summary>What config.sh wrote, and the logins that people.sh made.</summary>
+    public Dictionary<Guid, string[]> Configs { get; } = [];
+    public HashSet<string> People { get; } = ["maria"];
     private readonly Dictionary<Guid, string> running = [];
     public Version? Installed = new(3, 0, 5);
     /// <summary>The part of Windows for Linux comes with the restart after its installation.</summary>
@@ -103,8 +106,11 @@ internal sealed class World : IWsl, IDisposable
     {
         (Moments, CutAt, IsDead) = (0, cutAt, false);
         Where.Clear();
-        return new Engine(In(DataFolder), this, new Files(At) { Room = _ => Room, SameDrive = (_, _) => IsOneDrive, DiskId = Identity, AccountOf = file => Account(file), DriveId = Drive, MadeAt = path => File.GetCreationTimeUtc(path).AddSeconds(strangers.Contains(path) ? 60 : 0), Drives = () => Directory.EnumerateDirectories(Root) }, new HttpClient(new Net(this))) { Patience = TimeSpan.FromMilliseconds(5), LinuxPatience = LinuxPatience, ToolFiles = system => system == Distro.CentOS ? ToolFiles : new Dictionary<string, byte[]>(ToolFiles) { ["system.sh"] = Encoding.UTF8.GetBytes($"SYSTEM_NAME='{system}'\nSYSTEM_ID={system}\n") }, Uptime = () => (long)(DateTime.UtcNow - Booted).TotalMilliseconds };
+        return new Engine(In(DataFolder), this, new Files(At) { Room = _ => Room, SameDrive = (_, _) => IsOneDrive, DiskId = Identity, AccountOf = file => Account(file), RightsOf = (from, to) => { Directory.CreateDirectory(to); if (!Given.Contains((from, to))) Given.Add((from, to)); }, DriveId = Drive, MadeAt = path => File.GetCreationTimeUtc(path).AddSeconds(strangers.Contains(path) ? 60 : 0), Drives = () => Directory.EnumerateDirectories(Root) }, new HttpClient(new Net(this))) { Patience = TimeSpan.FromMilliseconds(5), LinuxPatience = LinuxPatience, ToolFiles = system => system == Distro.CentOS ? ToolFiles : new Dictionary<string, byte[]>(ToolFiles) { ["system.sh"] = Encoding.UTF8.GetBytes($"SYSTEM_NAME='{system}'\nSYSTEM_ID={system}\n") }, Uptime = () => (long)(DateTime.UtcNow - Booted).TotalMilliseconds };
     }
+
+    /// <summary>Whose rights each folder was given.</summary>
+    public List<(string From, string To)> Given { get; } = [];
 
     public string In(string path) => Path.Combine(Root, path);
     public Linux Put(string name, string folder, string login, byte[] files, bool isDefault = false, bool runs = false)
@@ -281,6 +287,39 @@ internal sealed class World : IWsl, IDisposable
         At("after the repair of WSL");
         return Task.FromResult(RepairWaits ? Repaired.AfterRestart : Repaired.Whole);
     }
+    /// <summary>What WSL runs on once its service was started again.</summary>
+    public string NetworkAfter = "nat";
+    public Task RenewNetwork(CancellationToken stop)
+    {
+        At("before the network starts again");
+        Permissions++;
+        if (SaysNo) throw new Problem(Problem.PermissionDeclined);
+        Network = NetworkAfter;
+        At("after the network started again");
+        return Task.CompletedTask;
+    }
+    /// <summary>The installers of WSL on this PC, each with its version. Every other file is none.</summary>
+    public WslPackage? Look(string file) => File.Exists(file) && File.ReadAllText(file) is { } text && text.StartsWith("WSL ") && System.Version.TryParse(text[4..], out var version) ? new(file, version) : null;
+    public Task<Repaired> Install(string file, CancellationToken stop)
+    {
+        At("before the installer of WSL");
+        Permissions++;
+        if (SaysNo) throw new Problem(Problem.PermissionDeclined);
+        Installed = Look(file)!.Version;
+        running.Clear();
+        At("after the installer of WSL");
+        return Task.FromResult(RepairWaits ? Repaired.AfterRestart : Repaired.Whole);
+    }
+    public bool IsPlatformOn { get; set; } = true;
+    public Task TurnOn(CancellationToken stop)
+    {
+        At("before turning on the platform");
+        Permissions++;
+        if (SaysNo) throw new Problem(Problem.PermissionDeclined);
+        isPlatformPending = true;
+        At("after turning on the platform");
+        return Task.CompletedTask;
+    }
     private void NeedPlatform() { if (!HasPlatform || Installed is null) throw new Problem(Problem.NoWsl); }
 
     private void Change(Guid id, Func<Linux, Linux> change) => list[list.FindIndex(linux => linux.Id == id)] = change(list.First(linux => linux.Id == id));
@@ -341,6 +380,8 @@ internal sealed class World : IWsl, IDisposable
         Change(made.Id, linux => linux with { State = LinuxState.Ready, IsDefault = !list.Any(l => l.IsDefault) });
         At("after importing " + name);
     }
+    /// <summary>What comes out of a Linux in place of what is in it.</summary>
+    public Func<byte[], byte[]>? Exported;
     public async Task Export(string name, Stream files, CancellationToken stop)
     {
         At("before saving " + name);
@@ -351,7 +392,7 @@ internal sealed class World : IWsl, IDisposable
         busy.Add(linux.Id);
         try
         {
-            foreach (byte[] part in Bytes(linux.Disk).Chunk(30_000))
+            foreach (byte[] part in (Exported?.Invoke(Bytes(linux.Disk)) ?? Bytes(linux.Disk)).Chunk(30_000))
             {
                 stop.ThrowIfCancellationRequested();
                 await files.WriteAsync(part, stop);
@@ -714,6 +755,7 @@ internal sealed class World : IWsl, IDisposable
     public Func<Linux, string> RoomTool = _ => "used\t1000\npackages\t300\nready\n";
     /// <summary>The person at the window, with the command that it was opened for.</summary>
     public Func<IReadOnlyList<string>, bool> Person = _ => false;
+    public Func<string, string> FolderTool = _ => "yes";
     public Task<bool> Type(Guid id, string user, IReadOnlyList<string> command, CancellationToken stop) => Task.FromResult((command.Contains("gh") ? user.Length == 0 || SshAsked.Count > 0 && user == SshAsked[^1].User : command[0].StartsWith("ssh", StringComparison.Ordinal) ? user.Length > 0 : user == "root") && Person(command));
     public Task SkipFirstQuestions(Guid id, CancellationToken stop) { At("before the first questions"); Quiet.Add(id); At("after the first questions"); return Task.CompletedTask; }
     public async Task<string> Say(Guid id, string user, string script, IReadOnlyList<string> values, CancellationToken stop, Action<string>? tells = null)
@@ -734,6 +776,7 @@ internal sealed class World : IWsl, IDisposable
         if (Damaged.Contains(id)) throw new Problem(Problem.DiskDamaged, "The distribution failed to start because its virtual disk is corrupted.");
         if (Breaks(linux) || Stuck.Contains(id) || StartsAfterRestart) throw new Problem(Problem.LinuxFailed, "It does not start");
         if (user != "root" && NoLogin.Contains(id)) throw new Problem(Problem.LinuxFailed, "su: user does not exist");
+        if (script.StartsWith("if [ -d ", StringComparison.Ordinal)) said = FolderTool(values[0]) + "\n";
         if (script == Engine.Script("first.sh") || script == Engine.Script("login.sh"))
         {
             // A number is the one from the list of Windows. It counts only when Linux names nobody itself, and here it always does.
@@ -741,6 +784,20 @@ internal sealed class World : IWsl, IDisposable
             Write(linux, Disk(who, Inside(linux)));
             if (values.Count > 1) Rights[values[0]] = values[1];
             said = $"ready 1000 {who}\n";
+        }
+        else if (script == Engine.Script("config.sh"))
+        {
+            if (values[0] == "set") Configs[id] = [.. values.Skip(1)];
+            var set = Configs.GetValueOrDefault(id, ["true", linux.Name.ToLowerInvariant(), "true", "true", "true"]);
+            string Is(int at) => set[at] == "true" ? "on" : "off";
+            said = values[0] == "set" ? "ready\n" : $"services\t{Is(0)}\ncomputer\t{set[1]}\ndrives\t{Is(2)}\nprograms\t{Is(3)}\nfinds\t{Is(4)}\nready\n";
+        }
+        else if (script == Engine.Script("people.sh"))
+        {
+            if (values[0] == "add" && !People.Add(values[1])) throw new Problem(Problem.LinuxFailed, "taken name", ("exit", "3"));
+            if (values[0] == "remove" && !People.Remove(values[1])) throw new Problem(Problem.LinuxFailed, "missing user", ("exit", "3"));
+            Asked.Add(string.Join(' ', values));
+            said = "ready\n";
         }
         else if (script == Engine.Script("access.sh")) said = AccessTool();
         else if (script == Engine.Script("uses.sh")) said = UsesTool(linux);
@@ -844,6 +901,13 @@ internal sealed class Desk(World world) : WslManager.App.IDesk
     public string Downloads => world.In("C/Downloads");
     public bool HasVirtualization { get; set; } = true;
     public void Open(Guid linux) => Opened.Add(linux);
+    public void Open(Guid linux, string folder, string shell) { Opened.Add(linux); Places.Add((folder, shell)); }
+    public List<(string Folder, string Shell)> Places { get; } = [];
+    public bool HasPowerShell { get; set; }
+    public Task GetPowerShell(CancellationToken stop) { HasPowerShell = true; return Task.CompletedTask; }
+    public void Edit(string file) => Shown.Add(file);
+    public Dictionary<string, string> Folders { get; } = [];
+    public string? FolderOf(string name) => Folders.GetValueOrDefault(name);
     public void Show(string folder) => Shown.Add(folder);
     public void ShowFile(string file) => Shown.Add(file);
     public void OpenBin() => Shown.Add("the recycle bin");

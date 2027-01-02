@@ -245,8 +245,9 @@ public sealed partial class SampleManager : IManager
     }) { Left = TimeSpan.FromSeconds(110), AsksPassword = wish.AsksPassword };
 
     public IWork Install(Wish wish) { Done.Add($"install {wish.System} {wish.Release}"); return Installing(wish); }
-    public IWork Backup(Target linux, LinuxUse seen, string remark = "")
+    public IWork Backup(Target linux, LinuxUse seen, string remark = "", bool asDisk = false)
     {
+        if (asDisk) Done.Add("whole disk of " + linux.Name);
         if (StartsLater && seen.Yes.Split(' ').Length == 3)
         {
             Running[linux.Name] = seen with { Programs = [.. seen.Programs, new("vim notes.txt", "~", "maria", Lang.Now, 1, [], ["4"])] };
@@ -272,9 +273,10 @@ public sealed partial class SampleManager : IManager
     public Task<Room> Room(Target linux, CancellationToken stop) => Task.FromResult(new Room(Row(linux).Bytes, 6L << 30, 1L << 30));
     public Task<IBackupFiles> FilesIn(Saved backup, CancellationToken stop) => Task.FromResult<IBackupFiles>(new SampleFiles());
     public bool Comes14 { get; set; }
+    public (string Has, string Offered) Parts { get; set; } = ("3.0.4", "3.0.5");
     public Task<IReadOnlyList<Tool>> Tools(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<Tool>>(
         [new("git", "Git", 0, IsThere: true), new("node", "Node.js", 48L << 20, Versions: [new("26", "26 LTS"), new("24", "24 LTS"), new("22", "22 LTS")]), new("python", "Python", 96L << 20, Versions: [new("3.14", "3.14")]), new("podman", "Podman", 210L << 20, Versions: [new("5.4", "5.4")]), new("build", "GCC and make", 260L << 20, Versions: [new("14.2", "14.2")], IsComing: Comes14)]);
-    public Task<WindowsPart> Windows(CancellationToken stop) => Task.FromResult(new WindowsPart("3.0.4", "3.0.5",
+    public Task<WindowsPart> Windows(CancellationToken stop) => Task.FromResult(new WindowsPart(Parts.Has, Parts.Offered,
     [
         .. all.Where(row => Running.ContainsKey(row.Name)).Select(row => new Ending(row.Linux, "", Running[row.Name])),
         new(Of("Ubuntu", @"C:\Linux\Ubuntu"), "Docker Desktop", new LinuxUse(true, [], 1, [])), new(Of("docker-desktop", Profile + @"\AppData\Local\Docker\wsl\main"), "Docker Desktop", LinuxUse.None)
@@ -360,8 +362,8 @@ public sealed partial class SampleManager : IManager
     }
 
     private SampleWork Doing(string kind, Target linux, params (string, double, double)[] steps) => new(this, kind, linux.Name, linux.Id, linux.Folder, "maria", steps, _ => Done.Add(kind + " " + linux.Name));
-    public IWork Move(Target linux, string folder, LinuxUse seen) => new SampleWork(this, "move", linux.Name, linux.Id, folder, "", [("copy", Row(linux).Bytes, 6), ("read", Row(linux).Bytes, 3), ("switch", 0, 1), ("remove", 0, 0.5)], _ => Change(linux, row => row with { Linux = row.Linux with { Folder = folder }, Now = RowNow.Ready }));
-    public IWork Copy(Target linux, string name, string folder, LinuxUse seen) => new SampleWork(this, "copy", linux.Name, linux.Id, folder, "maria", [("copy", Row(linux).Bytes, 5), ("add", 0, 1), ("try", 0, 1)], _ => { Done.Add("copy " + linux.Name); Comes(name, folder, Row(linux).System, Row(linux).Bytes); }) { NewName = name };
+    public IWork Move(Target linux, string folder, LinuxUse seen, bool keepsRights = false) => new SampleWork(this, "move", linux.Name, linux.Id, folder, "", [("copy", Row(linux).Bytes, 6), ("read", Row(linux).Bytes, 3), ("switch", 0, 1), ("remove", 0, 0.5)], _ => Change(linux, row => row with { Linux = row.Linux with { Folder = folder }, Now = RowNow.Ready }));
+    public IWork Copy(Target linux, string name, string folder, LinuxUse seen, bool keepsRights = false) => new SampleWork(this, "copy", linux.Name, linux.Id, folder, "maria", [("copy", Row(linux).Bytes, 5), ("add", 0, 1), ("try", 0, 1)], _ => { Done.Add("copy " + linux.Name); Comes(name, folder, Row(linux).System, Row(linux).Bytes); }) { NewName = name };
     /// <summary>Somebody removed it outside the app, for example with wsl --unregister.</summary>
     public void Lose(string name) { all.RemoveAll(row => row.Name == name); Running.Remove(name); Tell(); }
     /// <summary>It goes back to a backup: in the middle no look finds it, and afterwards it has another ID in the same folder.</summary>
@@ -424,12 +426,14 @@ public sealed partial class SampleManager : IManager
 
     /// <summary>A search that takes a while, and what it ends with. Nothing leaves the row as it is.</summary>
     public Func<LinuxRow, LinuxRow>? Seeks { get; set; }
+    /// <summary>How long it takes. A check that wants to see the search ends it itself, because a busy computer can be slower than any time.</summary>
+    public Func<Task> SeekTakes { get; set; } = () => Task.Delay(700);
     public LinuxRow Seek(LinuxRow row)
     {
         if (Seeks is not { } ends || row.Found is not null) return row;
         int at = all.FindIndex(one => one.Id == row.Id);
         all[at] = all[at] with { IsSought = true };
-        _ = Task.Delay(700).ContinueWith(_ => { all[at] = ends(all[at] with { IsSought = false }); Tell(); });
+        _ = SeekTakes().ContinueWith(_ => { all[at] = ends(all[at] with { IsSought = false }); Tell(); });
         return all[at];
     }
     public IWork UseDisk(Target linux, FoundDisk disk) => new SampleWork(this, "use-disk", linux.Name, linux.Id, linux.Folder, "", [("look", 0, 1), ("switch", 0, 1)], _ =>

@@ -124,6 +124,7 @@ internal sealed class BackupPanel : SidePanel
         lines.Add(Use(new Command(Lang.Say(row is null ? "saved.again" : "details.beside"), () => window.ShowBeside(row, now), "clone"), Lang.Say(row is null ? "saved.again.why" : "saved.beside.why", now.Linux)));
         lines.Add(Words.Section(Lang.Say("saved.keep")));
         lines.Add(Line(Check(window, manager, now), Lang.Say(now.Proof == Proof.None ? "saved.check.none" : "saved.check.why", Lang.Size(now.Bytes))));
+        if (!now.IsDisk && now.Problem.Length == 0) lines.Add(Line(new Command(Lang.Say("try.open"), () => window.ShowTry(now), "testAccess"), Lang.Say("try.open.why")));
         lines.Add(Line(Note(window, manager, now), now.Remark.Length > 0 ? now.Remark : Lang.Say("saved.note.none")));
         lines.Add(Line(Save(window, manager, now), Lang.Say("saved.save.why")));
         lines.Add(Line(Show(manager, now), now.File));

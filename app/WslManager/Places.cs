@@ -34,6 +34,7 @@ internal sealed partial class Place
     /// <summary>"Ubuntu", or "Ubuntu-2" when there is one already.</summary>
     public void Take(string first)
     {
+        if (first.Length == 0) { Line?.Refresh(); return; }
         if (!isNamed) name.Text = Enumerable.Range(1, 99).Select(number => number == 1 ? first : $"{first}-{number}").First(free => !IsTaken(free));
         Line?.Refresh();
     }
@@ -59,11 +60,15 @@ internal sealed partial class Place
 /// <summary>A second Linux from one that is there, or one from a backup. Only its name and place are asked.</summary>
 internal sealed class SecondPanel : SidePanel
 {
-    public SecondPanel(Pc pc, LinuxRow row, Func<string, string, Task> go) : this(pc, "copy", row.Name, row.System, "", Lang.Say("second.size", Lang.Size(row.Bytes)), CloseFirst.Before(row), go) { }
+    public SecondPanel(Pc pc, LinuxRow row, Func<string, string, bool, Task> go) : this(pc, row, Rights(), go) { }
+    private SecondPanel(Pc pc, LinuxRow row, CheckBox rights, Func<string, string, bool, Task> go) : this(pc, "copy", row.Name, row.System, "", Lang.Say("second.size", Lang.Size(row.Bytes)), [rights, .. CloseFirst.Before(row)], (name, folder) => go(name, folder, rights.IsChecked == true)) { }
 
     /// <param name="row">The Linux of this backup. Without one it comes back under its own name.</param>
     public SecondPanel(Pc pc, Saved backup, LinuxRow? row, Func<string, string, Task> go) : this(pc, row is null ? "again" : "beside", backup.Linux, backup.System, Lang.When(backup.Made),
         row is null && !backup.IsDisk ? Lang.Say("second.size.more", Lang.Size(backup.Bytes)) : Lang.Say("second.size", Lang.Size(row is null || backup.IsDisk ? backup.Bytes : row.Bytes)), [States.Trust(backup)], go) { }
+
+    /// <summary>Who may open the folder in Windows, for example another account of this PC. Without the tick the new place decides.</summary>
+    internal static CheckBox Rights() => Choice.Tick(Lang.Say("rights.keep"), Lang.Say("rights.keep.why"));
 
     /// <param name="what">"copy", "beside" or "again", the words of this panel.</param>
     private SecondPanel(Pc pc, string what, string name, string system, string when, string size, UIElement?[] more, Func<string, string, Task> go)
@@ -81,11 +86,12 @@ internal sealed class SecondPanel : SidePanel
 /// <summary>Another drive for the disk of a Linux. Only drives with enough room can be chosen, the others say how much is missing.</summary>
 internal sealed class MovePanel : SidePanel
 {
-    public MovePanel(Pc pc, LinuxRow row, Func<string, Task> go)
+    public MovePanel(Pc pc, LinuxRow row, Func<string, bool, Task> go)
     {
+        var rights = SecondPanel.Rights();
         (Title, Detail) = (Lang.Say("move.title", row.Name), Lang.Say("move.now", Lang.Size(row.Bytes), row.Linux.Folder));
         string from = States.Drive(row.Linux.Folder), chosen = "";
-        var move = new Command(Lang.Say("move.go.none"), () => go(Path.Combine(chosen + @"\", "Linux", row.Name)), "remap") { Off = Lang.Say("move.none") };
+        var move = new Command(Lang.Say("move.go.none"), () => go(Path.Combine(chosen + @"\", "Linux", row.Name), rights.IsChecked == true), "remap") { Off = Lang.Say("move.none") };
         var cards = pc.Drives.Where(drive => !drive.Name.Equals(from, StringComparison.OrdinalIgnoreCase)).OrderByDescending(drive => drive.Free).Select(drive =>
         {
             bool fits = drive.Free > row.Bytes + (2L << 30);
@@ -96,7 +102,7 @@ internal sealed class MovePanel : SidePanel
             return card;
         }).ToArray();
         if (cards.FirstOrDefault(card => card.IsEnabled) is { } best) best.IsChecked = true;
-        Body = new Stack([Words.Body(Lang.Say("move.lead", row.Name)), cards.Length == 0 ? new PanelLine("usbDrive", Lang.Say("move.one"), Lang.Say("move.one.why")) : Choice.Cards(Lang.Say("move.where"), cards), .. CloseFirst.Before(row)]);
+        Body = new Stack([Words.Body(Lang.Say("move.lead", row.Name)), cards.Length == 0 ? new PanelLine("usbDrive", Lang.Say("move.one"), Lang.Say("move.one.why")) : Choice.Cards(Lang.Say("move.where"), cards), rights, .. CloseFirst.Before(row)]);
         SetButtons(move.Button(Look.Main));
     }
 }

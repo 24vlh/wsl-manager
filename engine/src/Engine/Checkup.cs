@@ -112,11 +112,10 @@ public sealed class Checkup(Engine engine)
                 if (opens.FirstOrDefault(line => line.StartsWith("gone ", StringComparison.Ordinal)) is { } lost) throw new Problem(Problem.LinuxFailed, "", ("name", asked.Name), ("user", opens[0]), ("gone", lost[5..]));
                 return new() { ["name"] = asked.Name, ["user"] = opens.FirstOrDefault() ?? "" };
             case "network":
-                // WSL falls back to a substitute when its usual network does not start. Then most connections between Windows and Linux are lost, and nothing else says so.
-                // An older WSL has no such program. Then nobody knows it, and that is no fault.
-                string mode = (await engine.Ask(asked!.Id, "root", "if command -v wslinfo >/dev/null 2>&1; then wslinfo --networking-mode 2>/dev/null || true; fi", [], stop, Engine.ShortPatience).ConfigureAwait(false)).Trim();
-                if (mode.Equals("consomme", StringComparison.OrdinalIgnoreCase)) throw new Problem(Problem.SubstituteNetwork, "", ("name", asked.Name), ("mode", mode));
-                return new() { ["name"] = asked.Name, ["mode"] = mode };
+                // On the substitute most connections between Windows and Linux are lost, and nothing else says so.
+                string mode = await engine.NetworkOf(asked!, stop).ConfigureAwait(false);
+                if (engine.IsSubstitute(mode)) throw new Problem(Problem.SubstituteNetwork, "", ("name", asked!.Name), ("mode", mode));
+                return new() { ["name"] = asked!.Name, ["mode"] = mode };
             default:
                 // As the first person too: a login that is broken says nothing about the network.
                 string said = await engine.Ask(asked!.Id, "root", Internet, [], stop).ConfigureAwait(false);

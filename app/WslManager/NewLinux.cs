@@ -10,7 +10,7 @@ namespace WslManager.App;
 /// </summary>
 internal sealed partial class NewLinux
 {
-    [GeneratedRegex("^[a-z][a-z0-9_-]{0,31}$")] private static partial Regex Login { get; }
+    [GeneratedRegex("^[a-z][a-z0-9_-]{0,31}$")] internal static partial Regex Login { get; }
     // Logins that every system brings itself.
     private static readonly HashSet<string> Taken = ["root", "daemon", "bin", "sys", "adm", "mail", "news", "sync", "games", "man", "lp", "proxy", "backup", "list", "irc", "nobody", "sudo", "wheel", "users"];
 

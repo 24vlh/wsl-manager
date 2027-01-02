@@ -23,10 +23,10 @@ public sealed record KeyFile(string Name, string Type, int Bits, string Fingerpr
 /// <summary>A key that SSH Manager keeps in its vault. Only SSH Manager changes it.</summary>
 public sealed record VaultKey(string Name, string Fingerprint, bool IsLoaded);
 
-/// <summary>A name for ssh. Key and Through are empty when there is none. IsOwn: this app wrote it. The others stand in the settings of the person and are only shown.</summary>
+/// <summary>A name for ssh. Key and Through are empty when there is none. IsOwn: this app wrote it. The others stand in the settings of the person, or come from SSH Manager when IsManagers, and are only shown.</summary>
 /// <param name="Said">What the last try said, as in <see cref="SshAnswer.Reason"/>, or "in". Empty before the first one and after a change.</param>
 /// <param name="Trusted">Since when the person trusts its fingerprint. Null when this app doesn't know it.</param>
-public sealed record SshServer(string Name, string Address, string Login, int Port, string Key, string Through, bool IsOwn = true, string Said = "", DateTime? Tested = null, DateTime? Trusted = null);
+public sealed record SshServer(string Name, string Address, string Login, int Port, string Key, string Through, bool IsOwn = true, string Said = "", DateTime? Tested = null, DateTime? Trusted = null, bool IsManagers = false);
 
 /// <summary>Local: something behind the server gets a port here. Remote: something here gets a port on the server. Socks: a browser goes through the server.</summary>
 public enum TunnelKind { Local, Remote, Socks }
@@ -416,7 +416,8 @@ public sealed partial class Engine
         return new(Lines(said, "me", 2).FirstOrDefault()?[1] ?? "", [.. Lines(said, "login", 2).Select(line => line[1])], Lines(said, "ssh", 2).Any(), Has("openssl"), Has("git"), Has("systemd"), Has("ssh-manager"), Has("manager-signs"), Lines(said, "home", 2).FirstOrDefault()?[1] ?? "",
             [.. keys.OrderBy(key => key.Name, StringComparer.OrdinalIgnoreCase)],
             [.. Lines(said, "foreign", 3).Select(line => new VaultKey(line[2], line[1], loaded.Contains(line[1])))],
-            [.. Lines(said, "server", 7).Select(line => Known(new(line[1], line[2], None(line[3]), Whole(line[4]), None(line[5]), None(line[6])))), .. Lines(said, "own", 7).Select(line => Known(new(line[1], line[2], line[3], Whole(line[4]), line[5], None(line[6]), false)))],
+            [.. Lines(said, "server", 7).Select(line => Known(new(line[1], line[2], None(line[3]), Whole(line[4]), None(line[5]), None(line[6])))), .. Lines(said, "own", 7).Select(line => Known(new(line[1], line[2], line[3], Whole(line[4]), line[5], None(line[6]), false))),
+                .. Lines(said, "managers", 7).Select(line => Known(new(line[1], line[2], line[3], Whole(line[4]), line[5], None(line[6]), false, IsManagers: true)))],
             [.. Lines(said, "tunnel", 9).Select(line => new SshTunnel(Whole(line[1]), line[2], Enum.Parse<TunnelKind>(line[3], true), line[4], Whole(line[5]), None(line[6]), line[7] == "on", Enum.Parse<TunnelNow>(line[8], true), Time(line.ElementAtOrDefault(9) ?? "")))],
             [.. Lines(said, "account", 6).Select(line => new FolderAccount(line[1], line[2], line[3], line[4], line[5] == "on"))]);
     }

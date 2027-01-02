@@ -19,12 +19,12 @@ internal static class Problems
         [Problem.DiskInUse] = ["file"], [Problem.OtherAccount] = ["account"], [Problem.BackupDamaged] = ["file"], [Problem.BackupUnknown] = ["file"], [Problem.NotLinux] = ["file"], [Problem.TargetChanged] = ["name"],
         [Problem.TargetBusy] = ["name"], [Problem.DiskMissing] = ["name"], [Problem.FirstGeneration] = ["name"], [Problem.NoAnswer] = ["seconds"], [Problem.ToolMissing] = ["name", "tool"],
         [Problem.PasswordMissing] = ["user"], [Problem.InUse] = ["name"], [Problem.ChangedMeanwhile] = ["name"], [Problem.BelongsTo] = ["name", "owner"], [Problem.OtherFiles] = ["folder", "count"],
-        [Problem.NoTools] = ["system", "systems"], [Problem.NoUpdates] = ["name"], [Problem.ToolsBusy] = ["name"], [Problem.LinuxFull] = ["name"], [Problem.SettingsForeign] = ["file"], [Problem.ChecksumUnreadable] = ["file"], [Problem.NotTrusted] = ["file"], [Problem.BackupThere] = ["file"],
+        [Problem.NoTools] = ["system", "systems"], [Problem.NoUpdates] = ["name"], [Problem.ToolsBusy] = ["name"], [Problem.LinuxFull] = ["name"], [Problem.SettingsForeign] = ["file"], [Problem.ChecksumUnreadable] = ["file"], [Problem.NotTrusted] = ["file"], [Problem.BackupThere] = ["file"], [Problem.BackupDiffers] = ["path"], [Problem.NotInstaller] = ["file"], [Problem.NoFolder] = ["folder", "name"],
         [Problem.NeedsLogin] = ["name"], [Problem.SubstituteNetwork] = ["name"], [Problem.ReadOnly] = ["name"], [Problem.AccessRefused] = ["path"], [Problem.SshRefused] = ["name", "same"]
     };
 
     /// <summary>Where the general sentence would mislead, the work has one of its own. "Linux doesn't start" is about the one from the backup, not about the one in the list.</summary>
-    private static readonly HashSet<string> Own = ["go-back.problem.linux-failed", "restore.problem.linux-failed", "setup.problem.not-proved"];
+    private static readonly HashSet<string> Own = ["go-back.problem.linux-failed", "restore.problem.linux-failed", "setup.problem.not-proved", "wsl-network.problem.restart-needed", "wsl-network.problem.substitute-network"];
 
     public static string? Explain(Exception error) => error switch { WorkFailed failed => failed.Message, Problem problem => Say(problem), _ => null };
 

@@ -34,7 +34,7 @@ public sealed class Problem(string code, string detail = "", params (string Name
         NoInternet = "no-internet", ServerRefused = "server-refused", NotSecure = "not-secure", ImageDamaged = "image-damaged", BackupDamaged = "backup-damaged", BackupUnknown = "backup-unknown", CopyDamaged = "copy-damaged",
         TargetChanged = "target-changed", TargetBusy = "target-busy", DiskMissing = "disk-missing", DiskInUse = "disk-in-use", DiskDamaged = "disk-damaged", FirstGeneration = "first-generation", OtherFiles = "other-files",
         StoppedOutside = "stopped-outside", NoAnswer = "no-answer", ToolMissing = "tool-missing", PasswordMissing = "password-missing", InUse = "in-use", ChangedMeanwhile = "changed-meanwhile", BelongsTo = "belongs-to", SshRefused = "ssh-refused", LinuxFailed = "linux-failed", WindowsFailed = "windows-failed", NotProved = "not-proved", PlanBroken = "plan-broken", NoTask = "no-task", OnList = "on-list", OtherAccount = "other-account", NoTools = "no-tools", ToolsBusy = "tools-busy", LinuxFull = "linux-full", SettingsForeign = "settings-foreign", NoUpdates = "no-updates",
-        NeedsLogin = "needs-login", SubstituteNetwork = "substitute-network", ChecksumUnreadable = "checksum-unreadable", NotTrusted = "not-trusted", BackupThere = "backup-there", AccessRefused = "access-refused", ReadOnly = "read-only";
+        NeedsLogin = "needs-login", SubstituteNetwork = "substitute-network", ChecksumUnreadable = "checksum-unreadable", NotTrusted = "not-trusted", BackupThere = "backup-there", BackupDiffers = "backup-differs", NotInstaller = "not-installer", NoFolder = "no-folder", AccessRefused = "access-refused", ReadOnly = "read-only";
 }
 
 public enum StepState { Waiting, Running, Done, Failed, Stopped }

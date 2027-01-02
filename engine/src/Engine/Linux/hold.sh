@@ -28,5 +28,7 @@ elif [ -d /etc/dnf ]; then
   grep -vxF -f "$locks.old" "$locks" >"$locks.new" || true
   lock "$new" >>"$locks.new"
   cat "$locks.new" >"$locks"; rm -f "$locks.new" "$locks.old"
+  # Our source of Node.js goes with its line, unless the one that is there comes from it. CentOS has its own, and the two don't fit together. The name of a source of somebody else is another one.
+  if ! printf '%s\n' "$new" | grep -q '^node=' && ! rpm -q nodejs 2>/dev/null | grep -q nodesource && grep -qs '^name=Node\.js [0-9]*$' /etc/yum.repos.d/nodesource-nodejs.repo; then rm -f /etc/yum.repos.d/nodesource-nodejs.repo; fi
 fi
 echo held

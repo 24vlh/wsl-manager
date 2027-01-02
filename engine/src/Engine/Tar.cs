@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace WslManager;
 
 /// <summary>One file, folder or link in a backup.</summary>
-public sealed record TarEntry(string Path, char Kind, long Size, DateTime Changed)
+/// <param name="Link">Where a link leads to, or the first name of a file that has several.</param>
+public sealed record TarEntry(string Path, char Kind, long Size, DateTime Changed, string Link = "", int Mode = 0, long User = 0, long Group = 0)
 {
     public bool IsFolder => Kind == '5';
 }
@@ -21,7 +23,9 @@ public sealed class Tar(params string[] wanted)
     private int filled, empty;
     private long left, pad;
     private MemoryStream? kept;
-    private string keeps = "", longName = "";
+    private string keeps = "", longName = "", longLink = "";
+    private TarEntry? now;
+    private IncrementalHash? content;
     private long longSize = -1;
 
     /// <summary>What was found of the wanted files.</summary>
@@ -30,6 +34,8 @@ public sealed class Tar(params string[] wanted)
     /// <summary>The end mark was there. Without it the archive was cut off.</summary>
     public bool IsWhole => empty >= 2 && left == 0;
     public event Action<TarEntry>? Found;
+    /// <summary>An entry went by to its end, with the SHA-256 of its content.</summary>
+    public event Action<TarEntry, byte[]>? Ended;
 
     public void Feed(ReadOnlySpan<byte> data)
     {
@@ -39,9 +45,10 @@ public sealed class Tar(params string[] wanted)
             {
                 int part = (int)Math.Min(left, data.Length);
                 kept?.Write(data[..part]);
+                if (now is not null) content!.AppendData(data[..part]);
                 left -= part;
                 data = data[part..];
-                if (left == 0) Close();
+                if (left == 0) { Close(); End(); }
                 continue;
             }
             if (pad > 0)
@@ -74,15 +81,27 @@ public sealed class Tar(params string[] wanted)
         // Links, folders and devices have no content, whatever their size says.
         if (kind is '1' or '2' or '3' or '4' or '5' or '6') size = 0;
         (left, pad) = (size, (Block - size % Block) % Block);
-        if (kind is 'x' or 'L') { (kept, keeps) = (new MemoryStream(), kind.ToString()); if (size == 0) Close(); return; }
-        if (kind is 'g' or 'K') { (kept, keeps) = (null, ""); return; }
+        if (kind is 'x' or 'L' or 'K') { (kept, keeps) = (new MemoryStream(), kind.ToString()); if (size == 0) Close(); return; }
+        if (kind == 'g') { (kept, keeps) = (null, ""); return; }
 
         string path = longName.Length > 0 ? longName : Prefix() + Text(0, 100);
         path = path.StartsWith("./", StringComparison.Ordinal) ? path[2..] : path;
-        (longName, longSize) = ("", -1);
+        string link = longLink.Length > 0 ? longLink : Text(157, 100);
+        (longName, longLink, longSize) = ("", "", -1);
         Count++;
-        Found?.Invoke(new TarEntry(path.TrimEnd('/'), kind, size, DateTime.UnixEpoch.AddSeconds(Math.Clamp(Number(136, 12), 0, 253402300799))));
+        var entry = new TarEntry(path.TrimEnd('/'), kind, size, DateTime.UnixEpoch.AddSeconds(Math.Clamp(Number(136, 12), 0, 253402300799)), link, (int)Number(100, 8), Number(108, 8), Number(116, 8));
+        Found?.Invoke(entry);
         (kept, keeps) = kind is '0' or '7' && size is > 0 and < 1 << 20 && wants.Contains(path) ? (new MemoryStream(), path) : (null, "");
+        if (Ended is null) return;
+        (now, content) = (entry, content ?? IncrementalHash.CreateHash(HashAlgorithmName.SHA256));
+        if (size == 0) End();
+    }
+
+    private void End()
+    {
+        if (now is not { } entry) return;
+        now = null;
+        Ended?.Invoke(entry, content!.GetHashAndReset());
     }
 
     private void Close()
@@ -91,6 +110,7 @@ public sealed class Tar(params string[] wanted)
         byte[] content = kept.ToArray();
         kept = null;
         if (keeps == "L") longName = Encoding.UTF8.GetString(content).TrimEnd('\0');
+        else if (keeps == "K") longLink = Encoding.UTF8.GetString(content).TrimEnd('\0');
         else if (keeps == "x") Extended(content);
         else Texts[keeps] = Encoding.UTF8.GetString(content);
     }
@@ -107,10 +127,11 @@ public sealed class Tar(params string[] wanted)
             if (equal > 0)
             {
                 string name = Encoding.ASCII.GetString(content, space + 1, equal - space - 1);
-                if (name is "path" or "size")
+                if (name is "path" or "linkpath" or "size")
                 {
                     string value = Encoding.UTF8.GetString(content, equal + 1, at + length - equal - 2);
                     if (name == "path") longName = value;
+                    else if (name == "linkpath") longLink = value;
                     else if (long.TryParse(value, out long size)) longSize = size;
                 }
             }

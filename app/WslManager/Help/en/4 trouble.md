@@ -28,7 +28,7 @@ WSL 1 kept Linux as a folder of files. **Convert it** gives it a disk like the o
 
 ## Windows and Linux don't reach each other
 
-**Health** names the network of WSL. When the usual one doesn't start, WSL takes a substitute, and some connections break. In the menu above the list choose **Shut down everything…**, then check again. If it stays like this, restart Windows.
+**Health** names the network of WSL. When the usual one doesn't start, WSL takes a substitute, and some connections break. Choose **Repair the network…** there. Windows asks for your permission, starts its service for this network again, and everything that is open in Linux closes before. If the substitute stays, the app offers a restart of Windows. Choose **Restart**, not **Shut down**: with **Shut down** Windows keeps parts of itself for the next start.
 
 ## No Linux starts, or WSL is missing
 

@@ -238,7 +238,7 @@ public sealed partial class Manager : IManager, IDisposable
     public Task<FoundLinux> Recognise(string file, CancellationToken stop) => Task.Run(async () =>
     {
         var found = await engine.Recognise(file, stop).ConfigureAwait(false);
-        return new FoundLinux(found.File, found.Name, Called.Words(found.System, found.Release), found.Made.ToLocalTime(), found.Bytes, found.IsDisk, found.ProblemCode, found.IsForeign, found.Proof, found.IsDisk ? engine.Files.Account(found.File) : "");
+        return new FoundLinux(found.File, found.Name, Called.Words(found.System, found.Release), found.Made.ToLocalTime(), found.Bytes, found.IsDisk, found.ProblemCode, found.IsForeign, found.Proof, found.IsDisk ? engine.Files.Account(found.File) : "", found.IsDisk && Engine.IsKept(found.File));
     }, stop);
 
     private sealed record FilesOf(BackupFiles All, string Into) : IBackupFiles
@@ -323,11 +323,11 @@ public sealed partial class Manager : IManager, IDisposable
     {
         var list = engine.Wsl.List();
         var free = disks.Where(disk => list.All(linux => !Engine.SameFolder(linux.Disk, disk.File))).ToArray();
-        FoundLinux Disk(FoundDisk disk, string name) => new(disk.File, name, Called.Words(disk.System, disk.Release), disk.Changed.ToLocalTime(), disk.Bytes, true, IsForeign: Engine.IsForeign(disk.File), Account: disk.Account);
+        FoundLinux Disk(FoundDisk disk, string name) => new(disk.File, name, Called.Words(disk.System, disk.Release), disk.Changed.ToLocalTime(), disk.Bytes, true, IsForeign: Engine.IsForeign(disk.File), Account: disk.Account, IsKept: Engine.IsKept(disk.File));
         var known = free.Where(disk => disk.Name.Length > 0).Select(disk => Disk(disk, disk.Name))
             .Concat(engine.Backups().Where(backup => backup is { IsAway: false, IsDisk: false }).Select(backup => new FoundLinux(backup.File, backup.Name, Called.Words(backup.System, backup.Release), backup.Made.ToLocalTime(), backup.Bytes, false, backup.IsDamaged ? Problem.BackupDamaged : "", backup.IsForeign, backup.Proof)))
             .Where(one => list.All(linux => !linux.Name.Equals(one.Name, StringComparison.OrdinalIgnoreCase)))
-            .GroupBy(one => one.Name, StringComparer.OrdinalIgnoreCase).Select(same => same.OrderBy(one => one.Problem.Length > 0).ThenByDescending(one => one.IsDisk).ThenByDescending(one => one.Made).First()).ToList();
+            .GroupBy(one => one.Name, StringComparer.OrdinalIgnoreCase).Select(same => same.OrderBy(one => one.Problem.Length > 0).ThenByDescending(one => one.IsDisk && !one.IsKept).ThenByDescending(one => one.Made).First()).ToList();
         // All of them can be brought in with one press, so no two have the same name.
         var taken = new HashSet<string>([.. list.Select(linux => linux.Name), .. known.Select(one => one.Name)], StringComparer.OrdinalIgnoreCase);
         foreach (var disk in free.Where(disk => disk.Name.Length == 0).OrderBy(disk => disk.File, StringComparer.OrdinalIgnoreCase))
@@ -355,7 +355,7 @@ public sealed partial class Manager : IManager, IDisposable
     private EngineWork Work(Job job) => works.GetOrAdd(job.Note.Id, _ => new EngineWork(this, job));
 
     public IWork Install(Wish wish) => Work(engine.Install(wish.System, wish.Name, engine.FreeFolder(wish.Folder), wish.User, wish.AsksPassword ? AdminRight.Asks : AdminRight.Free, makeDefault: wish.IsFirst || engine.Wsl.List().All(linux => Engine.Owner(linux).Length > 0), release: wish.Release));
-    public IWork Backup(Target linux, LinuxUse seen, string remark = "") => Work(engine.Backup(linux, engine.PlanOf(linux.Id)?.Folder ?? engine.BackupFolder(linux.Folder), remark, seen));
+    public IWork Backup(Target linux, LinuxUse seen, string remark = "", bool asDisk = false) => Work(engine.Backup(linux, engine.PlanOf(linux.Id)?.Folder ?? engine.BackupFolder(linux.Folder), remark, seen, asDisk: asDisk));
     /// <summary>The restored one is made beside today's, so it needs a folder of its own: "Shop-2" beside "Shop", and the next time "Shop" again.</summary>
     public IWork GoBack(Target linux, Saved backup, LinuxUse seen) => Work(engine.GoBack(linux, backup.File, engine.FreeFolder(Engine.Unnumbered(engine.BackFolder(linux.Id) is { } wanted ? Path.Combine(wanted, linux.Name) : linux.Folder)), engine.PlanOf(linux.Id)?.Folder ?? engine.BackupFolder(linux.Folder), seen, isTrusted: backup.NeedsYes));
     public string? BackFolder(Target linux) => engine.BackFolder(linux.Id);
@@ -364,8 +364,8 @@ public sealed partial class Manager : IManager, IDisposable
     public Task<LinuxData> DataOf(Target linux, CancellationToken stop) => Of(linux, () => engine.DataOf(linux, stop), stop);
     public IWork Rebuild(Target linux, Wish wish, LinuxData data, LinuxUse seen) => Work(engine.Rebuild(linux, wish.System, wish.Name, engine.FreeFolder(wish.Folder), engine.PlanOf(linux.Id)?.Folder ?? engine.BackupFolder(linux.Folder), data, wish.AsksPassword ? AdminRight.Asks : AdminRight.Free, seen));
     public IWork UseDisk(Target linux, FoundDisk disk) => Work(engine.UseDisk(linux, disk.Identity.Length > 0 ? disk : Disk(disk.File)));
-    public IWork Move(Target linux, string folder, LinuxUse seen) => Work(engine.Move(linux, engine.FreeFolder(folder), seen));
-    public IWork Copy(Target linux, string name, string folder, LinuxUse seen) => Work(engine.Copy(linux, name, engine.FreeFolder(folder), seen));
+    public IWork Move(Target linux, string folder, LinuxUse seen, bool keepsRights = false) => Work(engine.Move(linux, engine.FreeFolder(folder), seen, keepsRights));
+    public IWork Copy(Target linux, string name, string folder, LinuxUse seen, bool keepsRights = false) => Work(engine.Copy(linux, name, engine.FreeFolder(folder), seen, keepsRights));
     public IWork Beside(Saved backup, string name, string folder) => Work(backup.IsDisk ? engine.BringDisk(Disk(backup.File), name, engine.FreeFolder(folder), backup.NeedsYes) : engine.Restore(backup.File, name, engine.FreeFolder(folder), backup.NeedsYes));
     public IWork Shrink(Target linux, bool clean, LinuxUse seen) => Work(engine.Shrink(linux, clean, seen));
     public IWork Remove(Target linux, string typed, LinuxUse seen) => Work(engine.Remove(linux, typed, seen));
@@ -387,6 +387,7 @@ public sealed partial class Manager : IManager, IDisposable
 
     public IWork UpdateWindows(IReadOnlyList<Ending> seen) => Work(engine.UpdateWsl(offered!, seen));
     public IWork RepairWindows(IReadOnlyList<Ending> seen) => Work(engine.RepairWsl(seen));
+    public IWork RenewNetwork(IReadOnlyList<Ending> seen) => Work(engine.RenewNetwork(seen));
     /// <summary>When WSL itself is gone nothing runs in it, and just then somebody wants to repair it.</summary>
     public Task<IReadOnlyList<Ending>> Ends(CancellationToken stop) => Task.Run<IReadOnlyList<Ending>>(async () =>
     {
@@ -420,7 +421,7 @@ public sealed partial class Manager : IManager, IDisposable
     public async Task Open(Target linux)
     {
         await Home(linux).ConfigureAwait(false);
-        desk.Open(linux.Id);
+        desk.Open(linux.Id, "~", Shell);
         Tell();
     }
 
@@ -623,7 +624,7 @@ internal sealed class EngineWork : IWork, IHasRelease
     /// <summary>The version of the system that it installs, as the person chose it. Empty for one without a choice.</summary>
     public string Release => job.Note.Kind == "install" && Enum.TryParse<Distro>(job.Note["system"], out var system) ? Images.Releases(system).FirstOrDefault(one => one.Id == job.Note["version"] || job.Note["version"].Length == 0)?.Name ?? job.Note["version"] : "";
     /// <summary>The tools that it adds.</summary>
-    public IReadOnlyList<string> Tools => job.Note is { Kind: "tools" } note && note["update"].Length == 0 ? note["tools"].Split(',') : [];
+    public IReadOnlyList<string> Tools => job.Note is { Kind: "tools" or "tool" } note && note["update"].Length == 0 ? note["tools"].Split(',') : [];
     public bool IsRunning { get; private set; }
     public string Folder => Fact("into") is { Length: > 0 } into ? into : job.Note["newFolder"] is { Length: > 0 } other ? other : job.Note["folder"];
     public string User => job.Note["user"] is { Length: > 0 } user ? user : job.Note["who"] is { Length: > 0 } who ? who : Fact("login");

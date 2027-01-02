@@ -16,7 +16,7 @@ internal static partial class Screens
     private static string Ssh(string key, params object[] values) => Lang.Say("ssh." + key, values).Replace("_", "");
 
     /// <summary>The page SSH of this Linux, from its sign in the list.</summary>
-    private static Screen Keys(Screen screen, string linux = "Shop")
+    internal static Screen Keys(Screen screen, string linux = "Shop")
     {
         screen.Wait(300).All<System.Windows.Controls.Button>().First(button => button.IsVisible && AutomationProperties.GetName(button).StartsWith(Lang.Say("ssh.row", linux))).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         return screen.Wait(500);
@@ -56,7 +56,7 @@ internal static partial class Screens
     };
     /// <summary>The key for backup-box is loaded, so the server really refuses it.</summary>
     internal static void Loaded(SampleManager manager) => manager.SshOf("Shop").Now = manager.SshOf("Shop").Now with { Keys = [.. manager.SshOf("Shop").Now.Keys.Select(key => key.Name == "deploy" ? key with { IsLoaded = true } : key)] };
-    private static SampleManager Calm() => SampleManager.Four(isMissing: false);
+    internal static SampleManager Calm() => SampleManager.Four(isMissing: false);
     private static SampleManager Says(string server, string why) => With(Calm(), manager => manager.SshOf("Shop").Says[server] = why);
 
     private static (string Name, Func<SampleManager> Manager, Action<Screen> Open)[] SshOnes =>

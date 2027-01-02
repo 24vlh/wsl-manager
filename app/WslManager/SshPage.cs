@@ -91,7 +91,7 @@ internal sealed partial class SshPage
         keys.Activated += key => { if (key.File is { } file) { if (file.IsBroken) Repair(here!, file); else Show(here!, file); } };
 
         servers = new(Lang.Say("ssh.servers"), one => one.Name, one => one.Name);
-        servers.AddColumn(Lang.Say("ssh.server"), _ => new RecordTitle { Glyph = "server" }, (cell, one) => (cell.Title, cell.Detail) = (one.Name, Address(one))).Width = 2;
+        servers.AddColumn(Lang.Say("ssh.server"), _ => new RecordTitle { Glyph = "server" }, (cell, one) => (cell.Title, cell.Detail) = (one.Name, one.IsManagers ? $"{Address(one)}, {Lang.Say("ssh.server.managers")}" : Address(one))).Width = 2;
         var access = servers.AddColumn(Lang.Say("ssh.access"), _ => new RowState(), (cell, one) => (cell.State, cell.Label, cell.Detail) = StateOf(one));
         (access.Width, access.StackBelow) = (1.8, 420);
         var with = servers.AddText(Lang.Say("ssh.key"), one => one.Key.Length > 0 ? one.Key : Lang.Say("ssh.key.none"));

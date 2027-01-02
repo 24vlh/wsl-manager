@@ -92,11 +92,12 @@ internal sealed partial class SshPage
         List<UIElement> behind = [.. here.Servers.Where(other => other.Through == one.Name).Select(other => Leads("server", other.Name, Lang.Say("ssh.server.behind"), () => Show(here, other))),
             .. here.Ssh.Tunnels.Where(tunnel => tunnel.Server == one.Name).Select(tunnel => Leads("connection", tunnel.Name, tunnel.Now == TunnelNow.Stopped ? Lang.Say("ssh.tunnel.is.stopped") : Lang.Say("ssh.tunnel.is.running"), () => Show(here, tunnel)))];
         var (state, words, detail) = StateOf(one);
-        var panel = Panel(one.Name, one.IsOwn ? Lang.Say("ssh.server.about", here.Name, here.Login) : Lang.Say("ssh.server.yours", here.Name, here.Login), null,
+        var panel = Panel(one.Name, one.IsOwn ? Lang.Say("ssh.server.about", here.Name, here.Login) : one.IsManagers ? Lang.Say("ssh.server.vault", here.Name) : Lang.Say("ssh.server.yours", here.Name, here.Login), null,
             new Fact(Lang.Say("ssh.server.terminal"), "ssh " + one.Name) { CanCopy = true },
             new FactGrid(new Fact(Lang.Say("ssh.field.address"), one.Address), new Fact(Lang.Say("ssh.field.port"), (one.Port == 0 ? 22 : one.Port).ToString(CultureInfo.InvariantCulture)), one.Login.Length > 0 ? new Fact(Lang.Say("ssh.field.login"), one.Login) : null),
             key is not null ? Leads("key", key.Name, $"{StateOf(new KeyRow(key, null)).Words}. {OpensLong(key)}", () => Show(here, key)) : one.Key.Length > 0 ? new PanelLine("warning", one.Key, Lang.Say("ssh.server.nokey", here.Name)) { State = State.Caution } : new PanelLine("lock", Lang.Say("ssh.key.none"), Lang.Say("ssh.server.usual")),
             one.Through.Length > 0 && here.Server(one.Through) is { } gate ? Leads("server", Lang.Say("ssh.server.through", one.Through), Address(gate), () => Show(here, gate)) : null,
+            one.IsManagers ? Leads("vault", Lang.Say("ssh.server.vault.go"), Lang.Say("ssh.server.vault.why"), OpenManager) : null,
             one.Trusted is { } since ? new PanelLine("trustedHost", Lang.Say("ssh.server.known"), Lang.Say("ssh.server.known.since", When(since))) : null,
             new Disclosure(Lang.Say("ssh.server.print"), Lang.Say("ssh.server.print.hide"), new Identified(here, one)),
             detail.Length > 0 && one.Said.Length > 0 ? Words.Small(detail + ".") : null,

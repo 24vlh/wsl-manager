@@ -531,12 +531,17 @@ internal static class Program
                 {
                     var manager = SampleManager.Four();
                     manager.Seeks = row => row;
+                    var usual = manager.SeekTakes;
+                    var seen = new TaskCompletionSource();
+                    manager.SeekTakes = () => seen.Task;
                     using var window = new TestWindow(Window(manager));
                     var shell = (AppShell)window.Window;
                     bool Says(string words) => Parts<System.Windows.Controls.TextBlock>(shell).Any(text => text.IsVisible && Plain(text).Contains(words));
                     window.Until(() => window.Find("Find disk") is not null, "The list does not say that a disk is missing.");
                     window.Invoke("Find disk");
                     window.Until(() => Says("Looking for it on all drives") && !Says("no other drive has it"), "It does not say that it looks.");
+                    seen.SetResult();
+                    manager.SeekTakes = usual;
                     window.Until(() => Says("no other drive has it") && !Says("Looking for it on all drives"), "It does not say how the search ended.");
                     manager.Seeks = row => row with { Now = RowNow.DiskMoved, Found = new FoundDisk(@"E:\Linux\Work\ext4.vhdx", 42L << 30, Lang.Now, "id", DiskMatch.Same, "Work") };
                     window.Invoke("Find disk");
@@ -935,6 +940,27 @@ internal static partial class Screens
         ("Report", () => SampleManager.Four(isMissing: false), screen => screen.Wait(300).Press(Say("Settings")).Wait(300).Press(Say("Make the file…")).Wait(400)),
         ("SettingsApp", () => SampleManager.Four(isMissing: false), screen => screen.Wait(300).Press(Say("Settings")).Wait(300).Press(Say("Look now")).Wait(300).End()),
 
+        // Screens that came after the first ones: settings, WSL itself, and trying a backup.
+        ("SettingsMore", () => With(SampleManager.Four(isMissing: false), manager => manager.HasPowerShell = false), screen => screen.Wait(300).Press(Say("Settings")).Wait(300).Lower(Say("SSH"))),
+        ("WslSettings", () => SampleManager.Four(isMissing: false), screen => screen.Wait(300).Press(Say("Settings")).Wait(300).Press(Say("Change…")).Wait(400)),
+        ("WslSettingsNew", () => With(SampleManager.Four(isMissing: false), manager => manager.Config = new(SampleManager.Profile + @"\.wslconfig", false, null, null, null, "nat", 32, 16, "")), screen => screen.Wait(300).Press(Say("Settings")).Wait(300).Press(Say("Change…")).Wait(400)),
+        ("LinuxSettings", () => SampleManager.Four(isMissing: false), screen => Leads(Details(screen, "Shop"), "Settings of this Linux…")),
+        ("AccessLogins", () => SampleManager.Four(), screen => Leads(Leads(Details(screen, "Shop"), "Who can open it"), "deploy")),
+        ("LoginAdd", () => SampleManager.Four(), screen => Leads(Leads(Details(screen, "Shop"), "Who can open it"), "Add a login…")),
+        ("LoginRemove", () => SampleManager.Four(), screen => Leads(Leads(Details(screen, "Shop"), "Who can open it"), "deploy").Press(Say("Remove this login…")).Wait(300)),
+        ("Rename", () => SampleManager.Four(isMissing: false), screen => More(screen, "Shop").Item(Say("Rename…")).Wait(300)),
+        ("OpenIn", () => SampleManager.Four(isMissing: false), screen => More(screen, "Shop").Item(Say("Open in a folder…")).Wait(300)),
+        ("WslVersions", () => With(SampleManager.Four(isMissing: false), manager => manager.Parts = ("3.0.5", "3.0.6")), screen => Leads(screen.Wait(300).Press(Say("Settings")).Wait(300).Press(Say("Updates…")).Wait(400), "Choose another version…")),
+        ("WindowsNeeds", () => With(SampleManager.Four(isMissing: false), manager => manager.Parts = ("3.0.5", "3.0.6")), screen => Leads(screen.Wait(300).Press(Say("Settings")).Wait(300).Press(Say("Updates…")).Wait(400), "What Windows needs for Linux…")),
+        ("BackupKinds", () => SampleManager.Four(isMissing: false), screen => More(screen, "Test").Item(Say("Back up with a note…")).Wait(300)),
+        ("BackupTry", () => SampleManager.Four(), screen => Leads(One(screen, "Shop", 1), "Try it without risk…")),
+        ("BackupTried", () => SampleManager.Four(), screen => Leads(One(screen, "Shop", 1), "Try it without risk…").Press(Say("Try it")).Came()),
+        ("CopyBusy", () => With(SampleManager.Four(isMissing: false).WithOthers(), manager => manager.Busy = @"D:\Old PC\Office\ext4.vhdx"), screen => Leads(screen.Wait(300).Press(Say("Add existing…")).Wait(400), "Office").Press(Say("Bring in a copy")).Wait(400)),
+        ("RemoveWithDisk", () => With(SampleManager.Four(isMissing: false), manager => manager.OfDiskManager.Add(new("Projects", @"D:\Disks\projects.vhdx"))), screen => More(screen, "Shop").Item(Say("Remove…")).Wait(300)),
+        ("ListRunning", () => SampleManager.Four(isMissing: false), screen => screen.Wait(300).Press(Lang.Say("which.runs") + ", 2").Wait(300)),
+        ("NewerApp", () => With(SampleManager.Four(isMissing: false), manager => manager.LooksForNewer = true), screen => screen.Wait(500)),
+        ("SshFromManager", () => With(Calm(), manager => manager.SshOf("Shop").Now = manager.SshOf("Shop").Now with { Servers = [.. manager.SshOf("Shop").Now.Servers, new("nas", "192.0.2.60", "maria", 22, "camera", "", false, IsManagers: true)] }), screen => Keys(screen).To(Say("Servers"))),
+        ("HelpMore", () => SampleManager.Four(isMissing: false), screen => screen.Wait(300).Press(Say("Help")).Wait(400).Press(Lang.Say("help.all")).Wait(300)),
         ("AllMenu", () => SampleManager.Four(isMissing: false), screen => Everything(screen)),
         ("OldKind", () => SampleManager.Four(isMissing: false).Broken(new Problem(Problem.FirstGeneration)), screen => screen.Wait(300).Press(Say("Convert…")).Wait(200)),
         ("DefaultChanged", () => SampleManager.Four(isMissing: false), screen => More(screen, "Test").Item(Say("Make it the default")).Wait(500)),
@@ -944,6 +970,7 @@ internal static partial class Screens
         ("Repaired", () => With(SampleManager.Four(isMissing: false), manager => manager.RepairWaits = true), screen => Leads(Everything(screen).Item(Say("WSL version and repair…")).Wait(400), "Repair it…").Press(Say("Close all and repair")).Came()),
         ("HealthGone", () => With(SampleManager.Four(isMissing: false), manager => manager.Ill["wsl"] = new Problem(Problem.NoWsl)), screen => Health(screen).Press(Say("Check now")).Came()),
         ("HealthNetwork", () => With(SampleManager.Four(isMissing: false), manager => manager.Ill["network"] = new Problem(Problem.SubstituteNetwork, "", ("name", "Shop"), ("mode", "consomme"))), screen => Health(screen).Press(Say("Check now")).Came().End()),
+        ("HealthNetworkRepair", () => With(SampleManager.Four(isMissing: false), manager => manager.Ill["network"] = new Problem(Problem.SubstituteNetwork, "", ("name", "Shop"), ("mode", "consomme"))), screen => Health(screen).Press(Say("Check now")).Came().Press(Say("Repair the network…")).Wait(300)),
         ("Facts", () => SampleManager.Four(), screen => Details(screen, "Shop").Press(Say("Show disk, version and folders")).End()),
         ("AccessRules", () => SampleManager.Four(), screen => Leads(Leads(Details(screen, "Shop"), "Who can open it"), "maria, the usual one").Press(Lang.Count("access.rules.show", 3)).Wait(200)),
         ("UpdatesEach", () => SampleManager.Four(), screen => Leads(Details(screen, "Shop"), "Update its programs…").Press(Lang.Count("updates.show", 31)).Wait(300)),
@@ -953,6 +980,7 @@ internal static partial class Screens
         ("Rebuilding", () => With(SampleManager.Four(isMissing: false), manager => { manager.Hold = ("bring", 0.5); manager.Running.Clear(); }), screen => More(screen, "Shop").Item(Say("Start afresh with your files…")).Wait(500).Press(Say("Make the new Linux")).Came()),
         ("Rebuilt", () => With(SampleManager.Four(isMissing: false), manager => manager.Running.Clear()), screen => More(screen, "Shop").Item(Say("Start afresh with your files…")).Wait(500).Press(Say("Make the new Linux")).Came()),
         ("ToolsMore", () => SampleManager.Four(isMissing: false), screen => Leads(Developer(screen), "More tools…")),
+        ("ToolsVersion", () => SampleManager.Four(isMissing: false), screen => Leads(Developer(screen), "More tools…").Press(Lang.Say("tool.change.of", "TypeScript")).Wait(300)),
         ("ToolsSetup", () => SampleManager.Four(isMissing: false), screen => Leads(Developer(screen), "Complete setup…")),
         ("ToolsSetupChecked", () => SampleManager.Four(isMissing: false), screen => Leads(Developer(screen), "Complete setup…").Press(Say("Only check")).Wait(400)),
         ("ToolsSetupDone", () => SampleManager.Four(isMissing: false), screen => Leads(Developer(screen), "Complete setup…").Press(Say("Set it up")).Came()),
@@ -981,6 +1009,9 @@ internal static partial class Screens
 
     /// <summary>The menu of a Linux, by its name. Its place in the list depends on what is wrong today.</summary>
     /// <summary>Wait for the event and not for a length of time: the invented work has ended, or stands at the step that is to be shown. On a busy PC a fixed time shows the wrong moment.</summary>
+    /// <summary>To this heading when the page is longer than the window.</summary>
+    private static Screen Lower(this Screen screen, string heading) { try { return screen.To(heading); } catch (InvalidOperationException) { return screen; } }
+
     private static Screen Came(this Screen screen)
     {
         for (long begun = Environment.TickCount64; !SampleManager.Shown!.Stands;)

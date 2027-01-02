@@ -51,10 +51,11 @@ public sealed partial class Engine
     // Every job that stops a Linux takes "seen": what the person saw running and said yes to. Without it nobody was asked, and then the job never stops a Linux that is in use.
 
     /// <summary>One file with everything that is on the disk of a Linux, read again before it counts. Other disks that are connected in it are not part of it, and the description names them.</summary>
-    public Job Backup(Target target, string folder, string remark = "", LinuxUse? seen = null, DateTime? time = null)
+    /// <param name="asDisk">The whole disk as a VHDX file instead of a packed archive.</param>
+    public Job Backup(Target target, string folder, string remark = "", LinuxUse? seen = null, DateTime? time = null, bool asDisk = false)
     {
         var now = Known(target);
-        return Add("backup", [.. Of(now), .. Yes(seen), ("file", BackupFile(target.Name, folder, time)), .. On(folder), ("remark", remark)]);
+        return Add("backup", [.. Of(now), .. Yes(seen), ("file", BackupFile(target.Name, folder, time, asDisk ? DiskEnding : BackupEnding)), .. On(folder), ("remark", remark), .. asDisk ? ((string, string)[])[("as", "disk")] : []]);
     }
 
     /// <summary>A Linux from a backup, beside everything that is there.</summary>
@@ -78,20 +79,22 @@ public sealed partial class Engine
     }
 
     /// <summary>Its disk gets another folder, also on another drive.</summary>
-    public Job Move(Target target, string folder, LinuxUse? seen = null)
+    /// <param name="keepsRights">Who may open the folder in Windows stays as it is. Otherwise the new place decides.</param>
+    public Job Move(Target target, string folder, LinuxUse? seen = null, bool keepsRights = false)
     {
         var now = Known(target);
         CheckFree("", folder);
-        return Add("move", [.. Of(now), .. Yes(seen), ("newFolder", Full(folder)), .. On(folder), ("disk", now.DiskFile), ("drive", Files.IsSameDrive(now.Folder, folder) ? "same" : "other")]);
+        return Add("move", [.. Of(now), .. Yes(seen), ("newFolder", Full(folder)), .. On(folder), ("disk", now.DiskFile), ("drive", Files.IsSameDrive(now.Folder, folder) ? "same" : "other"), .. keepsRights ? ((string, string)[])[("rights", "keep")] : []]);
     }
 
     /// <summary>A second Linux with the same files. It has the same logins, passwords and keys.</summary>
-    public Job Copy(Target target, string name, string folder, LinuxUse? seen = null)
+    /// <param name="keepsRights">Who may open the folder in Windows stays as in the folder of the first one. Otherwise the new place decides.</param>
+    public Job Copy(Target target, string name, string folder, LinuxUse? seen = null, bool keepsRights = false)
     {
         var now = Known(target);
         CheckName(name);
         CheckFree(name, folder);
-        return Add("copy", [.. Of(now), .. Yes(seen), ("newName", name), ("newFolder", Full(folder)), .. On(folder), ("disk", now.DiskFile), ("uid", now.Uid.ToString())]);
+        return Add("copy", [.. Of(now), .. Yes(seen), ("newName", name), ("newFolder", Full(folder)), .. On(folder), ("disk", now.DiskFile), ("uid", now.Uid.ToString()), .. keepsRights ? ((string, string)[])[("rights", "keep")] : []]);
     }
 
     /// <summary>Give the space that Linux does not use any more back to Windows.</summary>
@@ -182,15 +185,19 @@ public sealed partial class Engine
         "restore" => new Restore(this, note),
         "go-back" => new GoBack(this, note),
         "check-backup" => new CheckBackup(this, note),
+        "try-backup" => new TryBackupJob(this, note),
         "copy-backup" => new CopyBackup(this, note),
         "remove" => new Remove(this, note),
         "move" => new Move(this, note),
         "copy" => new Copy(this, note),
+        "rename" => new Rename(this, note),
         "shrink" => new Shrink(this, note),
         "use-disk" => new UseDisk(this, note),
         "take-off" => new TakeOff(this, note),
-        "wsl-update" or "wsl-repair" => new WslUpdate(this, note),
-        "tools" or "setup" => new AddTools(this, note),
+        "wsl-update" or "wsl-repair" or "wsl-install" => new WslUpdate(this, note),
+        "wsl-network" => new WslNetwork(this, note),
+        "wsl-save" => new SaveInstaller(this, note),
+        "tools" or "tool" or "setup" => new AddTools(this, note),
         "android" or "browser-tests" => new AddExtra(this, note),
         "update" => new UpdateLinux(this, note),
         "rebuild" => new Rebuild(this, note),
@@ -324,7 +331,7 @@ public sealed partial class Engine
     public static bool SameFolder(string one, string other) => string.Equals(Full(one), Full(other), StringComparison.OrdinalIgnoreCase);
     internal static string Full(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path));
 
-    private static string BackupFile(string name, string folder, DateTime? time) => Path.Combine(Full(folder), $"{name}-{time ?? DateTime.Now:yyyyMMdd-HHmmss}{BackupEnding}");
+    private static string BackupFile(string name, string folder, DateTime? time, string ending = BackupEnding) => Path.Combine(Full(folder), $"{name}-{time ?? DateTime.Now:yyyyMMdd-HHmmss}{ending}");
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z")] private static partial Regex LinuxName();
     [GeneratedRegex(@"^[a-z_][a-z0-9_-]{0,31}\z")] private static partial Regex UserName();
@@ -332,7 +339,8 @@ public sealed partial class Engine
 
     /// <summary>A script for Linux, with what all of them share before it.</summary>
     internal static string Script(string name) => Text("common.sh") + Text(name);
-    private static string Text(string name)
+    /// <summary>A script alone.</summary>
+    internal static string Text(string name)
     {
         using var file = Assembly.GetExecutingAssembly().GetManifestResourceStream(name) ?? throw new FileNotFoundException(name);
         using var reader = new StreamReader(file);

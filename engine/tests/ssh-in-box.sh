@@ -126,8 +126,9 @@ want 'the same key asks in the first window' '^ready' opens work window; rm -f $
 has '  there it asks' '^asked 1' "$(terminal "$W" bash -ic true)"; has '  and in the next one not' '^asked 0' "$(terminal "$W" bash -ic true)"; has '  then ssh gets in' '^asked 0' "$(terminal "$W" ssh web-5 whoami)"
 want 'back to each time' '^ready' opens work each; hasnt '  the shell has no line of ours left' jsy-linux "$([ -d /run/systemd/system ] && cat $H/.bashrc)"
 # SSH Manager leads ssh already. Its line stays the first, and ours counts only for our names.
-mkdir -p $H/.ssh/jsy-ssh-manager; printf 'Match all\n' >$H/.ssh/jsy-ssh-manager/config; chown -R maria: $H/.ssh
+mkdir -p $H/.ssh/jsy-ssh-manager; printf 'Host vault-1\n  HostName 192.0.2.7\n  User admin\n  Port 2222\nMatch all\n' >$H/.ssh/jsy-ssh-manager/config; chown -R maria: $H/.ssh
 sed -i '1i Include jsy-ssh-manager/config' $H/.ssh/config
+has 'a server of SSH Manager is shown as one of it' '^managers	vault-1	192.0.2.7	admin	2222	' "$(do_it look)"; hasnt '  and not as written by hand' '^own	vault-1' "$(do_it look)"
 hasnt 'SSH Manager comes later: other names go at once' jsy-linux "$(as ssh -G other.example 2>/dev/null | grep -i identityagent)"
 sed -i '/^Include jsy-linux/d' $H/.ssh/config
 want 'SSH Manager is there before' '^ready' opens work each; has '  its line stays the first' '^Include jsy-ssh-manager/config' "$(head -n 1 $H/.ssh/config)"; has '  ours is the second' '^Include jsy-linux/config' "$(sed -n 2p $H/.ssh/config)"

@@ -18,6 +18,7 @@ public sealed partial class SampleManager
 
     /// <summary>Nothing runs in any Linux when this is empty.</summary>
     public Task<IReadOnlyList<Ending>> Ends(CancellationToken stop) => Task.FromResult<IReadOnlyList<Ending>>([.. all.Where(row => Running.ContainsKey(row.Name)).Select(row => new Ending(row.Linux, "", Running[row.Name]))]);
+    public IWork RenewNetwork(IReadOnlyList<Ending> seen) => new SampleWork(this, "wsl-network", "WSL", Guid.Empty, "", "", [("renew", 0, 3), ("try", 0, 1)], _ => Done.Add("renew the network"));
     public IWork RepairWindows(IReadOnlyList<Ending> seen) => new SampleWork(this, "wsl-repair", "WSL", Guid.Empty, "", "", [("install", 0, 3), ("try", 0, 1)], _ => Done.Add("repair WSL")) { Result = RepairWaits ? new() { ["restart"] = "1" } : null };
     /// <summary>Some files of WSL are in use, so Windows needs a restart for them.</summary>
     public bool RepairWaits;
@@ -45,8 +46,10 @@ public sealed partial class SampleManager
     ];
     private static readonly Dictionary<string, string[]> versions = new() { ["pnpm"] = ["11.9", "10.34"], ["TypeScript"] = ["6.2", "6.1", "5.9"], ["Angular CLI"] = ["22.4", "21.2", "20.3"], ["Nest CLI"] = ["12.1", "11.0"], ["PowerShell"] = ["7.7", "7.6 LTS", "7.4 LTS"], ["GitHub CLI"] = ["2.99", "2.98", "2.97"], ["Codex CLI"] = ["0.98", "0.97"], ["Claude CLI"] = ["2.9", "2.8"], ["Bubblewrap"] = ["0.12"], ["Cairo"] = ["1.18"], ["Chrome"] = ["147"] };
     public Task<IReadOnlyList<Tool>> MoreTools(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<Tool>>(
-        [.. more.Select(tool => new Tool(tool.Id, tool.Name, tool.Megabytes << 20, Has.Contains(tool.Id), tool.Brings, versions.GetValueOrDefault(tool.Name)?.Select(one => new ToolVersion(one.Split(' ')[0], one)).ToArray())), .. Settings.Select(one => new Tool(one.Key, one.Key, 0, one.Value))]);
+        [.. more.Select(tool => new Tool(tool.Id, tool.Name, tool.Megabytes << 20, Has.Contains(tool.Id), tool.Brings, versions.GetValueOrDefault(tool.Name)?.Select(one => new ToolVersion(one.Split(' ')[0], one)).ToArray()) { Version = Has.Contains(tool.Id) && versions.TryGetValue(tool.Name, out string[]? has) ? has[1] + ".3" : "" }), .. Settings.Select(one => new Tool(one.Key, one.Key, 0, one.Value))]);
     public IWork UpdateTools(Target linux, IReadOnlyList<Tool> tools) { Done.Add("newer " + string.Join(" ", tools.Select(tool => tool.Id))); return Doing("tools", linux, ("install", 100, 3), ("try", 0, 1)); }
+    public Task<IReadOnlyList<ToolVersion>> VersionsOf(Target linux, Tool tool, CancellationToken stop) => Task.FromResult<IReadOnlyList<ToolVersion>>([.. (tool.Id == "node" ? ["26 LTS", "24 LTS", "22 LTS"] : versions.GetValueOrDefault(more.FirstOrDefault(one => one.Id == tool.Id).Name ?? "") ?? []).Select(one => new ToolVersion(one.Split(' ')[0], one))]);
+    public IWork ChangeTool(Target linux, Tool tool, ToolVersion version, bool isHeld) { Done.Add($"{tool.Id} becomes {version.Id}{(isHeld ? " and stays" : "")}"); return Doing("tool", linux, ("install", 100, 3), ("try", 0, 1)); }
     public Task TurnOff(Target linux, string setting) { Settings[setting] = false; Done.Add("turn off " + setting); return Task.CompletedTask; }
     public Task<IReadOnlyList<LinuxProgram>> Programs(Target linux, CancellationToken stop) => Task.FromResult<IReadOnlyList<LinuxProgram>>(Some.Programs);
 

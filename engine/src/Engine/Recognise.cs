@@ -27,7 +27,7 @@ public sealed partial class Engine
             about is { System.Length: > 0 } ? about.System : system, about is { Release.Length: > 0 } ? about.Release : release, about?.Made ?? info.LastWriteTimeUtc, info.Length, isDisk, problem.Length == 0 && sum == Proof.Unreadable ? Problem.ChecksumUnreadable : problem, sum, isForeign);
         if (file.EndsWith(DiskEnding, StringComparison.OrdinalIgnoreCase))
         {
-            var beside = Description.Read(Path.Combine(info.DirectoryName!, Description.BesideDisk));
+            var beside = Description.OfDisk(file);
             var disk = DiskIn(file);
             return Is(disk is null && Vhdx.IsDisk(file) is null ? Problem.DiskInUse : disk is null or { Holds: DiskHolds.Other } ? Problem.NotLinux : disk.Holds == DiskHolds.Damaged ? Problem.DiskDamaged : Wsl.List().Any(linux => SameFolder(linux.Disk, file)) ? Problem.OnList : "", beside, disk?.System ?? "", disk?.Release ?? "", true);
         }

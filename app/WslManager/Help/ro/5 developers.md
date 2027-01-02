@@ -4,7 +4,7 @@ Doar pentru cine scrie programe. În meniul unui Linux alege **Unelte de dezvolt
 
 ## Adaugă unelte
 
-**Mai multe unelte…** arată ce există deja, cu versiunea, și ce poți adăuga: Git, Node.js cu pnpm, Python, Podman, TypeScript, Nest, Angular, PowerShell, GitHub CLI, Codex și Claude. Bifează ce vrei. Lucrurile de care are nevoie o unealtă vin odată cu ea. Tot de acolo le actualizezi.
+**Mai multe unelte…** arată ce există deja, cu versiunea, și ce poți adăuga: Git, Node.js cu pnpm, Python, Podman, TypeScript, Nest, Angular, PowerShell, GitHub CLI, Codex și Claude. Bifează ce vrei. Lucrurile de care are nevoie o unealtă vin odată cu ea. Tot de acolo le actualizezi, iar **Altă versiune…** de lângă o unealtă îți dă una mai nouă sau mai veche.
 
 **Configurare completă…** face totul dintr-odată pentru un fel de lucru. **Doar verifică** spune ce lipsește și nu schimbă nimic.
 

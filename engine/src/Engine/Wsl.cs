@@ -14,6 +14,16 @@ public interface IWsl
     Task Update(CancellationToken stop);
     /// <summary>Put the files and settings of the WSL that is there back in their places, with the same version. Windows asks for permission. It never restarts Windows.</summary>
     Task<Repaired> Repair(CancellationToken stop);
+    /// <summary>Start the service of Windows again that makes the network of WSL. Windows asks for permission. Other virtual machines and containers lose their network for a moment.</summary>
+    Task RenewNetwork(CancellationToken stop);
+    /// <summary>What an installer on a drive holds, or null when it is not one of Microsoft for WSL.</summary>
+    WslPackage? Look(string file);
+    /// <summary>Put in the WSL of this installer, also an earlier one. It is looked at again right before. Windows asks for permission.</summary>
+    Task<Repaired> Install(string file, CancellationToken stop);
+    /// <summary>Whether the part of Windows in which Linux runs was started with Windows. It can be there and still be turned off.</summary>
+    bool IsPlatformOn { get; }
+    /// <summary>Turn on this part of Windows, and have Windows start it. Windows asks once for permission and has to restart afterwards.</summary>
+    Task TurnOn(CancellationToken stop);
 
     /// <summary>What Windows has in its list. It starts nothing.</summary>
     IReadOnlyList<Linux> List();

@@ -5,7 +5,7 @@ namespace WslManager;
 
 /// <summary>A backup, as it was when its folder was looked at last.</summary>
 /// <param name="Number">Of the file. Something else under the same name is another backup.</param>
-/// <param name="Name">The Linux that it was made of.</param>
+/// <param name="Name">The Linux that it was made of, as it is called now when it was renamed since.</param>
 /// <param name="Expected">How large it was when it was made. A copy that was cut off is smaller. 0 when nobody noted it.</param>
 /// <param name="Without">Folders that lay on other disks and are not in it.</param>
 /// <param name="Damaged">When it was read and its content was wrong. Null while nothing is known against it. It goes as soon as it was read well again, because a loose cable looks the same.</param>
@@ -26,7 +26,15 @@ public sealed partial class Engine
     /// <summary>A folder with backups on its own drive. On another stick with the same letter it is another place.</summary>
     private sealed record Place(string Folder, string Drive, IReadOnlyList<SavedBackup> Backups);
     /// <param name="Chosen">The folder that the person chose for all backups. Null leaves it to the app.</param>
-    private sealed record Shelf(string? Chosen, IReadOnlyList<Place> Places) { public int Format { get; init; } = 1; }
+    private sealed record Shelf(string? Chosen, IReadOnlyList<Place> Places)
+    {
+        public int Format { get; init; } = 1;
+        /// <summary>The oldest first.</summary>
+        public IReadOnlyList<NewName> Names { get; init; } = [];
+        /// <summary>A backup says the name of its day. The Linux can have another one since.</summary>
+        public string NameNow(SavedBackup one) => Names.Aggregate(one.Name, (name, next) => one.Made <= next.Day && name.Equals(next.From, StringComparison.OrdinalIgnoreCase) ? next.To : name);
+    }
+    private sealed record NewName(string Job, string From, string To, DateTime Day);
 
     /// <summary>With less room than this a drive is not proposed for backups.</summary>
     private const long RoomForBackups = 10L << 30;
@@ -44,7 +52,9 @@ public sealed partial class Engine
                 // The person deleted the folder.
                 .Where(place => !IsHere(place) || Directory.Exists(place.Folder))]
         });
-        return [.. shelf.Places.SelectMany(place => IsHere(place) ? place.Backups : place.Backups.Select(one => one with { IsAway = true })).OrderByDescending(one => one.Made)];
+        // A whole disk that a Linux took for its own is no backup any more. Deleting it would delete that Linux.
+        var used = Wsl.List().Select(linux => Full(linux.Disk)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. shelf.Places.SelectMany(place => IsHere(place) ? place.Backups : place.Backups.Select(one => one with { IsAway = true })).Where(one => !one.IsDisk || !used.Contains(Full(one.File))).Select(one => one with { Name = shelf.NameNow(one) }).OrderByDescending(one => one.Made)];
     }
 
     /// <summary>The backups of one Linux. Those of an earlier one with the same name are among them: its files are what somebody looks for who installed it again.</summary>
@@ -66,6 +76,9 @@ public sealed partial class Engine
         KeepPlace(folder);
         ChangeShelf(now => now with { Chosen = folder });
     }
+
+    /// <summary>A Linux has another name from now on, and the backups made before belong to it.</summary>
+    internal void KeepName(string job, string from, string to) => ChangeShelf(now => now.Names.Any(one => one.Job == job) ? now : now with { Names = [.. now.Names, new(job, from, to, DateTime.UtcNow)] });
 
     /// <summary>Backups come into this folder, or are there already. From now on it is looked at.</summary>
     internal void KeepPlace(string folder)
@@ -214,7 +227,7 @@ public sealed partial class Engine
     /// <summary>It holds what the app saw, and one choice. When it cannot be read, the folders come back with the next backups, so nobody is stopped by it.</summary>
     private Shelf ReadShelf()
     {
-        try { if (JsonSerializer.Deserialize<Shelf>(File.ReadAllBytes(ShelfFile), PlanForm) is { Places: not null, Format: 1 } shelf) return shelf; }
+        try { if (JsonSerializer.Deserialize<Shelf>(File.ReadAllBytes(ShelfFile), PlanForm) is { Places: not null, Names: not null, Format: 1 } shelf) return shelf; }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException) { }
         return new Shelf(null, []);
     }

@@ -269,9 +269,11 @@ case $word in
       wake; look_keys
       for file in "$ssh"/jsy-ssh-manager/*.pub; do [ ! -f "$file" ] || printf 'foreign\t%s\t%s\n' "$(print_of "$file")" "$(head -n 1 "$file" | cut -d' ' -f3- | tr '\t' ' ')"; done
       table servers | sed "s/^/server$tab/"
-      # Names that the person wrote themself. They are shown and never changed.
-      [ ! -f "$ssh/config" ] || awk 'tolower($1) == "host" {for (i = 2; i <= NF; i++) if ($i !~ /[*?!"]/) print $i}' "$ssh/config" | sort -u | while read -r name; do
-        ssh -G "$name" 2>/dev/null </dev/null | NAME=$name awk '$1 == "hostname" {h = $2} $1 == "user" {u = $2} $1 == "port" {p = $2} $1 == "identityfile" && f == "" {f = $2} $1 == "proxyjump" {j = $2} END {print "own\t" ENVIRON["NAME"] "\t" h "\t" u "\t" p "\t" f "\t" (j == "" || j == "none" ? "-" : j)}'
+      # Names that the person wrote themself, and those of SSH Manager. They are shown and never changed.
+      for file in "$ssh/config" "$ssh/jsy-ssh-manager/config"; do
+        [ ! -f "$file" ] || awk -v kind="$([ "$file" = "$ssh/config" ] && echo own || echo managers)" 'tolower($1) == "host" {for (i = 2; i <= NF; i++) if ($i !~ /[*?!"]/) print $i, kind}' "$file"
+      done | awk '$2 == "own" || !($1 in all) {all[$1] = $2} END {for (one in all) print all[one], one}' | sort -k 2 | while read -r kind name; do
+        ssh -G "$name" 2>/dev/null </dev/null | NAME=$name KIND=$kind awk '$1 == "hostname" {h = $2} $1 == "user" {u = $2} $1 == "port" {p = $2} $1 == "identityfile" && f == "" {f = $2} $1 == "proxyjump" {j = $2} END {print ENVIRON["KIND"] "\t" ENVIRON["NAME"] "\t" h "\t" u "\t" p "\t" f "\t" (j == "" || j == "none" ? "-" : j)}'
       done
       table tunnels | while IFS= read -r row; do printf 'tunnel\t%s\t%s\n' "$row" "$(tunnel_state "${row%%"$tab"*}")"; done
       table accounts | sed "s/^/account$tab/"

@@ -11,11 +11,12 @@ internal static class RemoveLinux
         // Without its disk only the entry can go. The disk comes back with its drive.
         if (row.NeedsYou) { await TakeOff(window, manager, row); return; }
         var backups = await manager.Backups(row.Target, default);
+        var saved = await manager.SavedDisks(row.Target, default);
         var wrong = await CloseFirst.Run(window, manager, row, async use =>
         {
             var first = new ConfirmPanel(Lang.Say("remove.title", row.Name), Lang.Say("remove.next"), Lang.Say(!row.IsMine ? "remove.other" : backups.Count > 0 ? "remove.message" : "remove.message.last", row.Name, row.Owner), danger: false)
                 .Goes(Lang.Say("remove.goes", row.Name, Lang.Size(row.Bytes), States.Drive(row.Linux.Folder)))
-                .Stays([.. backups.Count > 0 ? [Lang.Count("remove.stays", backups.Count, Path.GetDirectoryName(backups[0].File)!, row.Name)] : (string[])[], .. use.Disks.Where(disk => disk.Kind == "disk").Select(disk => Lang.Say("remove.disk", disk.Folder)), .. window.HasOthers(row) ? [Lang.Say("remove.others")] : (string[])[]]);
+                .Stays([.. backups.Count > 0 ? [Lang.Count("remove.stays", backups.Count, Path.GetDirectoryName(backups[0].File)!, row.Name)] : (string[])[], .. use.Disks.Where(disk => disk.Kind == "disk").Select(disk => Lang.Say("remove.disk", disk.Folder)), .. saved.Select(disk => Lang.Say("remove.saved", disk.Name, disk.File, row.Name)), .. window.HasOthers(row) ? [Lang.Say("remove.others")] : (string[])[]]);
             if (row.IsMine) first.Backup(backups.Count > 0 ? States.When(backups[0].Made) : Lang.Say("remove.nobackup"), backups.Count > 0 ? State.Normal : State.Caution);
             // Whoever sees the date and wants a newer one makes it here, and comes back to this question from its result.
             if (row.IsMine) first.With(new Cluster(new Command(Lang.Say("do.backup"), () => { CloseFirst.BeginBackup(window, manager, row, next: new Command(Lang.Say("remove.again", row.Name), () => Start(window, manager, row), "delete")); }, "backup").Button()));

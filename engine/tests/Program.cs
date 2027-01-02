@@ -143,6 +143,15 @@ var jobs = new (string Name, Func<World, Engine, Job> Start, Action<World> Compl
         Check(!Directory.EnumerateFiles(Path.GetDirectoryName(file)!, "*.unfinished").Any(), "A half file is left.");
         Check(w.All.Count == 2 && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "The Linux changed.");
     }),
+    ("back up the whole disk", (w, e) => e.Backup(Centos(w), w.In("Backups"), "before the update", null, new DateTime(2026, 12, 24), true), w =>
+    {
+        string file = w.In("Backups/CentOS9-20261224-000000.vhdx");
+        // It runs again by now, and WSL has its disk.
+        Check(File.ReadAllBytes(file).SequenceEqual(w.Raw(w.Named("CentOS9").Disk)), "The backup is not the disk.");
+        Check(Description.Read(file + ".json") is { Name: "CentOS9", Remark: "before the update", System: "CentOS", Sha256.Length: 64 } about && about.Bytes == new FileInfo(file).Length, "The description is not right: " + File.ReadAllText(file + ".json"));
+        Check(!Directory.EnumerateFiles(Path.GetDirectoryName(file)!, "*.unfinished").Any(), "A half file is left.");
+        Check(w.All.Count == 2 && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "The Linux changed.");
+    }),
     ("restore", (w, e) => e.Restore(Saved(w), "Old", w.In("D/WSL/Old")), w =>
     {
         Check(w.Login(w.Named("Old")) == "alex" && w.Inside(w.Named("Old")).SequenceEqual(old), "The restored Linux is not complete.");
@@ -199,6 +208,16 @@ var jobs = new (string Name, Func<World, Engine, Job> Start, Action<World> Compl
         Check(w.All.Count == 3 && w.Inside(w.Named("Second")).SequenceEqual(today) && w.Login(w.Named("Second")) == "alex", "The second one is not complete.");
         Check(w.Inside(w.Named("CentOS9")).SequenceEqual(today) && w.Named("CentOS9").IsDefault, "The first one changed.");
     }),
+    ("copy with the rights of the folder", (w, e) => e.Copy(Centos(w), "Second", w.In("D/WSL/Second"), null, true), w =>
+    {
+        Check(w.All.Count == 3 && w.Inside(w.Named("Second")).SequenceEqual(today) && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "One of them is not complete.");
+        Check(w.Given.SequenceEqual([(w.In("D/WSL/CentOS9"), w.In("D/WSL/Second"))]), "The rights: " + string.Join(", ", w.Given));
+    }),
+    ("move with the rights of the folder", (w, e) => e.Move(Centos(w), w.In("E/Linux/CentOS9"), null, true), w =>
+    {
+        Moved(w);
+        Check(w.Given.SequenceEqual([(w.In("D/WSL/CentOS9"), w.In("E/Linux/CentOS9"))]), "The rights: " + string.Join(", ", w.Given));
+    }),
     ("shrink", (w, e) => e.Shrink(Centos(w), true), w => Check(w.Shrinks > 0 && w.All.Count == 2 && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "It is not as it was.")),
     ("remove", (w, e) => e.Remove(Centos(w), "CentOS9"), w =>
     {
@@ -239,6 +258,17 @@ var jobs = new (string Name, Func<World, Engine, Job> Start, Action<World> Compl
     {
         Check(w.All.Count == 2 && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "A Linux changed.");
         Check(w.Reopen().BackupsOf("Before") is [{ Checked: not null, IsDamaged: false }], "It is not remembered when it was checked.");
+    }),
+    ("rename", (w, e) => e.Rename(Centos(w), "Office"), w =>
+    {
+        var now = w.Named("Office");
+        Check(w.All.Count == 2 && now.Folder == w.In("D/WSL/CentOS9") && now.IsDefault && w.Inside(now).SequenceEqual(today), "It is not the same Linux with another name: " + w.Picture());
+    }),
+    ("try a backup", (w, e) => e.TryBackup(Saved(w), w.In("E/Linux")), w =>
+    {
+        Check(w.All.Count == 2 && w.Inside(w.Named("CentOS9")).SequenceEqual(today), "The trial is still there, or a Linux changed: " + w.Picture());
+        Check(!Directory.Exists(w.In("E/Linux")) || !Directory.EnumerateFileSystemEntries(w.In("E/Linux")).Any(), "Something of the trial is left: " + w.Picture());
+        Check(File.Exists(Saved(w)), "The backup is gone.");
     }),
     ("save a backup to another folder", (w, e) => e.CopyBackup(Saved(w), w.In("E/Kept")), w =>
     {
@@ -486,6 +516,7 @@ foreach (bool isHeld in (bool[])[true, false])
 var closing = new (string Name, Func<World, Engine, LinuxUse?, Job> Start)[]
 {
     ("backup", (w, e, seen) => e.Backup(Centos(w), w.In("Backups"), "", seen)),
+    ("back up the whole disk", (w, e, seen) => e.Backup(Centos(w), w.In("Backups"), "", seen, asDisk: true)),
     ("go-back", (w, e, seen) => e.GoBack(Centos(w), Saved(w), w.In("D/WSL/CentOS9-2"), w.In("Backups"), seen)),
     ("move", (w, e, seen) => e.Move(Centos(w), w.In("E/Linux/CentOS9"), seen)),
     ("copy", (w, e, seen) => e.Copy(Centos(w), "Second", w.In("D/WSL/Second"), seen)),
@@ -1127,6 +1158,46 @@ await Test("remove: without its disk it is refused, and a disk that goes away in
         if (job.Note.State == JobState.Done && Directory.Exists(world.In("~E/Linux/Stick"))) Check(job.Progress().Result!.GetValueOrDefault("left") == world.In("E/Linux/Stick"), $"Moment {at}: nobody says that its disk is still on the drive.");
     }
     Check(went > 3, "The drive hardly ever went away.");
+});
+
+await Test("a backup that is a whole disk is on the list, is checked, becomes a Linux again, and a damaged one is refused", async () =>
+{
+    using var world = await PcFor("backup");
+    var engine = world.Reopen();
+    var saved = engine.Backup(Centos(world), world.In("Backups"), "whole", asDisk: true);
+    await engine.Run(saved);
+    Check(saved.Note.State == JobState.Done, $"{saved.Note.State} {saved.Note.ProblemCode} {saved.Note.ProblemDetail}");
+    var one = engine.Backups().Single(backup => backup.IsDisk);
+    Check(one is { Name: "CentOS9", IsForeign: false, IsDamaged: false, Remark: "whole", Proof: Proof.Own }, "On the list: " + one);
+    var check = engine.CheckBackup(one.File);
+    await engine.Run(check);
+    Check(check.Note.State == JobState.Done && engine.Backups().Single(backup => backup.IsDisk).Checked is not null, $"Checked: {check.Note.State} {check.Note.ProblemCode} {check.Note.ProblemDetail}");
+    var back = engine.BringDisk(engine.DiskIn(one.File)!, "Again", world.In("E/Linux/Again"));
+    await engine.Run(back);
+    Check(back.Note.State == JobState.Done && world.Inside(world.Named("Again")).SequenceEqual(today), $"Again: {back.Note.State} {back.Note.ProblemCode} {back.Note.ProblemDetail}");
+    byte[] bytes = File.ReadAllBytes(one.File);
+    bytes[^1] ^= 1;
+    File.WriteAllBytes(one.File, bytes);
+    check = engine.CheckBackup(one.File);
+    await engine.Run(check);
+    Check(check.Note.ProblemCode == Problem.BackupDamaged && engine.Backups().Single(backup => backup.IsDisk).IsDamaged, $"Damaged: {check.Note.State} {check.Note.ProblemCode}");
+});
+
+await Test("a disk in use is copied after WSL was shut down", async () =>
+{
+    using var world = await PcFor("bring a disk in as a copy");
+    var engine = world.Reopen();
+    string file = world.In("G/Found/old.vhdx");
+    var disk = engine.DiskIn(file)!;
+    byte[] first = File.ReadAllBytes(file);
+    Check(!engine.IsInUse(file), "A free disk is in use.");
+    world.Connect(file);
+    Check(engine.IsInUse(file), "A connected disk is free.");
+    await engine.ShutDown(await engine.EndsWithWsl());
+    Check(world.ShutDowns == 1 && !engine.IsInUse(file), "It is in use after WSL was shut down.");
+    var copy = engine.BringDisk(disk, "Found", world.In("E/Linux/Found"), true);
+    await engine.Run(copy);
+    Check(copy.Note.State == JobState.Done && File.ReadAllBytes(file).SequenceEqual(first) && world.All.Count == 3, $"{copy.Note.State} {copy.Note.ProblemCode} {copy.Note.ProblemDetail}");
 });
 
 await Test("a copy of a disk: the disk of the person is only read, also when nothing comes of it", async () =>
@@ -3310,6 +3381,109 @@ await Test("repairing WSL puts back the same version, ends only what the person 
     }
 });
 
+await Test("another version of WSL is installed, also an earlier one, only from Microsoft, and goes on after each cut", async () =>
+{
+    byte[] package = Encoding.UTF8.GetBytes("WSL 3.0.6.0"), old = Encoding.UTF8.GetBytes("WSL 3.0.3.0"), wrong = Encoding.UTF8.GetBytes("something else");
+    string Of(string version, byte[] file, bool isPreview, string day) => $$"""{"tag_name":"{{version}}","draft":false,"prerelease":{{(isPreview ? "true" : "false")}},"published_at":"{{day}}T10:00:00Z","assets":[{"name":"Microsoft.WSL_{{version}}.msixbundle","size":9,"browser_download_url":"https://github.com/microsoft/WSL/releases/download/{{version}}/x.msixbundle","digest":"sha256:{{new string('a', 64)}}"},{"name":"wsl.{{version}}.0.x64.msi","size":{{file.Length}},"browser_download_url":"https://github.com/microsoft/WSL/releases/download/{{version}}/wsl.{{version}}.0.x64.msi","digest":"sha256:{{Convert.ToHexStringLower(SHA256.HashData(file))}}"}]}""";
+    Task<HttpResponseMessage> Net(World world, HttpRequestMessage ask)
+    {
+        string address = ask.RequestUri!.ToString();
+        byte[]? file = address.Contains("3.0.6.0.x64") ? package : address.Contains("3.0.3.0.x64") ? old : address.Contains("3.0.1.0.x64") ? wrong : null;
+        if (file is not null) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(file) });
+        // The newest stands last and one has no checksum: neither the order nor the gap may confuse anybody.
+        return Task.FromResult(address.Contains("/releases") ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[" + Of("3.0.3", old, false, "2026-10-09") + "," + Of("3.0.1", wrong, false, "2026-09-29") + "," + Of("2.0.0", old, false, "2023-01-01").Replace("sha256:", "md5:") + "," + Of("3.0.6", package, false, "2026-12-20") + "," + Of("3.1.0", package, true, "2026-12-21") + "]") } : world.Answer(ask));
+    }
+    using var world = await Pc();
+    world.Web = ask => Net(world, ask);
+    var engine = world.Reopen();
+    var all = await engine.WslReleases();
+    Check(string.Join(" ", all.Select(one => one.Version)) == "3.1.0 3.0.6 3.0.3 3.0.1" && all[0].IsPreview && !all[1].IsPreview && all[1].Bytes == package.Length, "The versions: " + string.Join(" ", all.Select(one => one.Version)));
+    Check(!all[1].IsTooOld && all[2].IsTooOld, "It does not say which one is too old for this program.");
+    // A program runs that the person has not seen.
+    world.UsesTool = _ => Runs((40, "node"));
+    var job = engine.InstallWsl(all[1], []);
+    await engine.Run(job);
+    Check(job.Note is { State: JobState.Failed, ProblemCode: Problem.InUse } && world.Installed != new Version(3, 0, 6, 0), "It did not ask: " + job.Note.ProblemCode);
+    await engine.GiveUp(job);
+    foreach (var (one, version) in (IEnumerable<(WslRelease, Version)>)[(all[1], new(3, 0, 6, 0)), (all[2], new(3, 0, 3, 0))])
+    {
+        job = engine.InstallWsl(one, await engine.EndsWithWsl());
+        await engine.Run(job);
+        Check(job.Note.State == JobState.Done && world.Installed == version, $"{one.Version}: {job.Note.State} {job.Note.ProblemCode} {world.Installed}");
+    }
+    // The file has the right checksum and is no installer of Microsoft.
+    job = engine.InstallWsl(all[3], await engine.EndsWithWsl());
+    await engine.Run(job);
+    Check(job.Note is { State: JobState.Failed, ProblemCode: Problem.NotInstaller } && world.Installed == new Version(3, 0, 3, 0), "It took another file: " + job.Note.ProblemCode);
+    await engine.GiveUp(job);
+
+    // Saved for later, and installed from there.
+    job = engine.SaveInstaller(all[1], world.In("E/Kept"));
+    await engine.Run(job);
+    string saved = world.In("E/Kept/wsl.3.0.6.0.x64.msi");
+    Check(job.Note.State == JobState.Done && File.ReadAllBytes(saved).SequenceEqual(package) && Directory.GetFiles(world.In("E/Kept")).Length == 1, "It is not saved: " + job.Note.ProblemCode);
+    Check((await Refused(() => Task.FromResult(engine.SaveInstaller(all[1], world.In("E/Kept"))))).Code == Problem.BackupThere, "It would write over a file.");
+    job = engine.InstallWsl(saved, await engine.EndsWithWsl());
+    await engine.Run(job);
+    Check(job.Note.State == JobState.Done && world.Installed == new Version(3, 0, 6, 0), "Not from the file: " + job.Note.ProblemCode);
+    File.WriteAllText(world.In("E/Kept/other.msi"), "no");
+    Check((await Refused(() => Task.FromResult(engine.InstallWsl(world.In("E/Kept/other.msi"), [])))).Code == Problem.NotInstaller, "Any file will do.");
+
+    foreach (bool saves in (bool[])[false, true])
+        for (int at = 1; ; at++)
+        {
+            using var one = await Pc(runs: false);
+            one.Web = ask => Net(one, ask);
+            engine = one.Reopen(at);
+            string file = one.In("E/Kept/wsl.3.0.3.0.x64.msi");
+            try { await engine.Run(saves ? engine.SaveInstaller(all[2], one.In("E/Kept")) : engine.InstallWsl(all[2], [])); break; }
+            catch (PowerCut) { Interlocked.Increment(ref cuts); }
+            engine = one.Boot();
+            foreach (var open in engine.Unfinished()) { await engine.Run(open); Check(open.Note.State == JobState.Done && (saves ? File.ReadAllBytes(file).SequenceEqual(old) && Directory.GetFiles(one.In("E/Kept")).Length == 1 : one.Installed == new Version(3, 0, 3, 0)), $"{saves}, cut at {at}: {open.Note.State} {open.Note.ProblemCode}"); }
+            Check(one.Inside(one.Named("CentOS9")).SequenceEqual(today), "A Linux changed.");
+        }
+});
+
+await Test("turning on the part of Windows for Linux asks once, and says that a restart is needed", async () =>
+{
+    using var world = await Pc(runs: false);
+    var engine = world.Reopen();
+    int asked = world.Permissions;
+    await engine.TurnOn();
+    Check(world.Permissions == asked, "Everything is on and it asked.");
+    world.HasPlatform = false; world.SaysNo = true;
+    Check((await Refused(() => engine.TurnOn())).Code == Problem.PermissionDeclined, "A No is another thing.");
+    world.SaysNo = false; asked = world.Permissions;
+    Check((await Refused(() => engine.TurnOn())).Code == Problem.RestartNeeded && world.Permissions == asked + 1, "It did not ask exactly once.");
+    engine = world.Boot();
+    Check(world.HasPlatform, "It is not on after the restart.");
+    world.IsPlatformOn = false;
+    Check((await Refused(() => engine.TurnOn())).Code == Problem.RestartNeeded, "Turned off by another program, it stays off.");
+});
+
+await Test("a folder of Linux is found as a person writes it, and the small choices stay", async () =>
+{
+    using var world = await Pc(runs: false);
+    var engine = world.Reopen();
+    var target = Centos(world);
+    string asked = "";
+    world.FolderTool = folder => { asked = folder; return folder == "/none" ? "no" : "yes"; };
+    foreach (var (written, full) in (IEnumerable<(string, string)>)[("~", Maria), ("", Maria), ("~/work", Maria + "/work"), ("work", Maria + "/work"), (" /var/www ", "/var/www"), (@"\\wsl.localhost\CentOS9\var\www", "/var/www"), (@"\\wsl$\centos9", "/")])
+        Check(await engine.FolderIn(target, written, Maria) == full && asked == full, $"{written} became {asked}");
+    Check((await Refused(() => engine.FolderIn(target, "/none", Maria))).Code == Problem.NoFolder, "A folder that is not there opens.");
+    Check((await Refused(() => engine.FolderIn(target, @"\\wsl.localhost\Other\var", Maria))).Code == Problem.NoFolder, "The folder of another Linux opens in this one.");
+
+    Check(engine.Choice("shell") == "", "It chose by itself.");
+    engine.SetChoice("shell", "powershell"); engine.SetChoice("newer", "1"); engine.SetChoice("newer", "");
+    engine = world.Reopen();
+    Check(engine.Choice("shell") == "powershell" && engine.Choice("newer") == "", "The choice is lost.");
+
+    string list = world.In("E/disks.json");
+    File.WriteAllText(list, $$"""[{"Path":"D:\\Disks\\Data.vhdx","DistributionId":"{{target.Id}}","Title":"Photos"},{"Path":"D:\\Disks\\Old.vhdx","DistributionId":"{{target.Id}}","Title":null},{"Path":"D:\\Disks\\Free.vhdx","DistributionId":null},{"Path":"D:\\Disks\\Else.vhdx","DistributionId":"{{Guid.NewGuid()}}"}]""");
+    Check(Engine.DisksOf(list, target.Id).Count == 2 && Engine.DisksOf(list, target.Id)[0].Name == "Photos", "The disks of WSL Disk Manager: " + Engine.DisksOf(list, target.Id).Count);
+    File.WriteAllText(list, "[{"); Check(Engine.DisksOf(list, target.Id).Count == 0 && Engine.DisksOf(world.In("E/no.json"), target.Id).Count == 0, "A broken list is a problem.");
+});
+
 await Test("a repair or an update of WSL takes the place of one that failed, and never of one that runs", async () =>
 {
     using var world = await Pc(runs: false);
@@ -3916,7 +4090,7 @@ foreach (var (name, before, state, on, off) in new (string, string?, bool?, stri
     ("an empty file", "", false, never, null),
     ("other settings and comments", "# mine\n[wsl2]\nmemory = 8GB # half\n\n[experimental]\nsparseVhd=true", false,
         "# mine\n[wsl2]\nvmIdleTimeout=-1\nmemory = 8GB # half\n\n[experimental]\nsparseVhd=true\n[general]\ninstanceIdleTimeout=-1\n", "# mine\n[wsl2]\nmemory = 8GB # half\n\n[experimental]\nsparseVhd=true\n"),
-    ("a value and its comment", "[WSL2]\r\n VMIdleTimeout = 9000   # nine\r\n[General]\r\ninstanceidletimeout=\"-1\"\r\n", null, "[WSL2]\r\n VMIdleTimeout = -1   # nine\r\n[General]\r\ninstanceidletimeout=-1\r\n", null),
+    ("a value and its comment", "[WSL2]\r\n VMIdleTimeout = 9000   # nine\r\n[General]\r\ninstanceidletimeout=\"-1\"\r\n", true, "[WSL2]\r\n VMIdleTimeout = -1   # nine\r\n[General]\r\ninstanceidletimeout=-1\r\n", null),
     ("the same setting twice", "[wsl2]\nvmIdleTimeout=100\nvmIdleTimeout=-1\nmemory=4GB\n[wsl2]\nvmIdleTimeout=5\n", null, "[wsl2]\nvmIdleTimeout=-1\nmemory=4GB\n[wsl2]\n[general]\ninstanceIdleTimeout=-1\n", "[wsl2]\nmemory=4GB\n[wsl2]\n"),
     ("a comment keeps its section", "[general]\n# note\ninstanceIdleTimeout=60000\n", null, "[general]\n# note\ninstanceIdleTimeout=-1\n[wsl2]\nvmIdleTimeout=-1\n", "[general]\n# note\n"),
     ("a line that is off", "[wsl2]\n#vmIdleTimeout=-1\n", false, "[wsl2]\nvmIdleTimeout=-1\n#vmIdleTimeout=-1\n[general]\ninstanceIdleTimeout=-1\n", "[wsl2]\n#vmIdleTimeout=-1\n"),
@@ -3963,6 +4137,119 @@ await Test("Linux keeps running: a file that belongs to something else, or in an
     File.Delete(file); Directory.CreateDirectory(file);
     Check((await Refused(async () => engine.KeepsRunning().ToString())).Code == Problem.SettingsForeign, "A folder was read.");
     Check(Directory.GetFiles(world.In("Data"), "*.tmp").Length == 0, "A file is left.");
+});
+
+foreach (var (name, before, change, after) in new (string, string?, Func<WslConfig, WslConfig>, string?)[]
+{
+    ("no file", null, now => now with { Memory = 12, Processors = 8 }, "[wsl2]\r\nprocessors=8\r\nmemory=12GB\r\n"),
+    ("nothing wanted", null, now => now, null),
+    ("comments and other settings", "# mine\n[wsl2]\nmemory = 8GB # half\nkernel=C:\\\\k\n[experimental]\nsparseVhd=true\n", now => now with { Memory = 16, Swap = 0, Network = "mirrored" }, "# mine\n[wsl2]\nnetworkingMode=mirrored\nswap=0\nmemory = 16GB # half\nkernel=C:\\\\k\n[experimental]\nsparseVhd=true\n"),
+    ("a value back to WSL", "[wsl2]\nmemory=8GB\nswap=4GB\n", now => now with { Memory = null }, "[wsl2]\nswap=4GB\n"),
+    ("the last value back to WSL", "[wsl2]\nmemory=8GB\n", now => now with { Memory = null }, null),
+    ("a size that is no whole number of GB stays", "[wsl2]\nmemory=6500MB\nprocessors=4\n", now => now with { Processors = 2 }, "[wsl2]\nmemory=6500MB\nprocessors=2\n"),
+    ("the same size in other words stays", "[wsl2]\nmemory=8192MB\n", now => now with { Memory = 8 }, "[wsl2]\nmemory=8192MB\n"),
+    ("a network that this app doesn't know stays", "[wsl2]\nnetworkingMode=virtioproxy\n", now => now with { Memory = 4 }, "[wsl2]\nmemory=4GB\nnetworkingMode=virtioproxy\n"),
+})
+    await Test("the settings of all Linux systems, " + name, async () =>
+    {
+        using var world = await Pc(runs: false);
+        string file = world.In("Data/.wslconfig");
+        var engine = new Engine(world.In("Data"), world) { WslSettings = file };
+        if (before is not null) File.WriteAllText(file, before);
+        Check(engine.Settings().IsThere == before is not null && engine.Settings().PcMemory > 0 && engine.Settings().PcProcessors > 0, "Read: " + engine.Settings());
+        var wanted = change(engine.Settings());
+        engine.SetSettings(wanted);
+        string? now = File.Exists(file) ? File.ReadAllText(file) : null;
+        Check(now == after, "Written: " + now);
+        var read = engine.Settings();
+        Check((read.Memory, read.Processors, read.Swap, read.Network) == (wanted.Memory, wanted.Processors, wanted.Swap, wanted.Network), "Read again: " + read);
+        foreach (var wrong in new[] { wanted with { Memory = 0 }, wanted with { Swap = -1 }, wanted with { Network = "nat\n[x]" } })
+        {
+            bool isRefused = false;
+            try { engine.SetSettings(wrong); } catch (ArgumentOutOfRangeException) { isRefused = true; }
+            Check(isRefused, "Taken: " + wrong);
+        }
+    });
+await Test("the settings of one Linux are read, written and count after it was closed", async () =>
+{
+    using var world = await Pc();
+    var engine = new Engine(world.In("Data"), world);
+    var now = await engine.SettingsOf(Centos(world));
+    Check(now is { Services: true, Drives: true, Programs: true, FindsPrograms: true }, "Read: " + now);
+    await engine.SetSettingsOf(Centos(world), now with { Computer = "shop-2", Drives = false }, await engine.Uses(Centos(world)));
+    Check(await engine.SettingsOf(Centos(world)) is { Computer: "shop-2", Drives: false, Services: true }, "Written: " + await engine.SettingsOf(Centos(world)));
+    foreach (string wrong in new[] { "", "-a", "a b", "a;b", new string('a', 64) })
+        Check((await Refused(() => engine.SetSettingsOf(Centos(world), now with { Computer = wrong }))).Code == Problem.NameWrong, "Taken: " + wrong);
+});
+await Test("a login is added, made the usual one and removed", async () =>
+{
+    using var world = await Pc();
+    var engine = new Engine(world.In("Data"), world);
+    await engine.AddLogin(Centos(world), "deploy", isAdministrator: true, isUsual: false);
+    Check((await Refused(() => engine.AddLogin(Centos(world), "deploy", false, false))).Code == Problem.NameTaken, "The same name was taken twice.");
+    await engine.RemoveLogin(Centos(world), "deploy", withFiles: true);
+    Check((await Refused(() => engine.RemoveLogin(Centos(world), "deploy", false))).Code == Problem.TargetChanged, "It was removed twice.");
+    Check(world.Asked.SequenceEqual(["add deploy asks", "remove deploy 0 files"]), string.Join(" | ", world.Asked));
+    foreach (string wrong in new[] { "", "Ana", "1a", "a b", "-r", new string('a', 33) })
+        Check((await Refused(() => engine.AddLogin(Centos(world), wrong, false, false))).Code == Problem.NameWrong, "Taken: " + wrong);
+});
+await Test("a Linux gets another name and keeps its number and its disk", async () =>
+{
+    using var world = await Pc();
+    var engine = new Engine(world.In("Data"), world);
+    var old = Centos(world);
+    string other = world.List().First(linux => linux.Id != old.Id).Name;
+    Check((await Refused(async () => engine.Rename(old, other))).Code == Problem.NameTaken, "A name was given twice.");
+    Check((await Refused(async () => engine.Rename(old, "a b"))).Code == Problem.NameWrong, "A wrong name was taken.");
+    var job = engine.Rename(old, "Office", await engine.Uses(old));
+    await engine.Run(job);
+    var now = world.List().First(linux => linux.Id == old.Id);
+    Check(job.Note.State == JobState.Done && now.Name == "Office" && now.Folder == old.Folder, $"{job.Note.State} {job.Note.ProblemCode} {now.Name}");
+});
+
+await Test("a trial says how many files are as they were, and names the first one that is not", async () =>
+{
+    using var world = await Pc();
+    var engine = new Engine(world.In("Data"), world);
+    var job = engine.TryBackup(Saved(world), world.In("E/Linux"));
+    await engine.Run(job);
+    Check(job.Note.State == JobState.Done && job.Note.Facts["same"] == "4", $"{job.Note.State} {job.Note.ProblemCode} {job.Note.Facts.GetValueOrDefault("same")}");
+    world.Exported = bytes => World.Disk("alex", [.. old[..^1], (byte)(old[^1] + 1)]);
+    job = engine.TryBackup(Saved(world), world.In("E/Linux"));
+    await engine.Run(job);
+    Check(job.Note.ProblemCode == Problem.BackupDiffers && job.Note.ProblemFacts["count"] == "1" && job.Note.ProblemFacts["path"].EndsWith("/work", StringComparison.Ordinal), $"{job.Note.State} {job.Note.ProblemCode} " + string.Join(" ", job.Note.ProblemFacts));
+    await engine.GiveUp(job);
+    Check(world.All.Count == 2 && !Directory.Exists(world.In("E/Linux/Before-trial")), "The trial is still there: " + world.Picture());
+});
+await Test("the likeness of two archives does not depend on their order, and sees owner, rights and links", () =>
+{
+    static Likeness Of(Likeness? with, params TarEntry[] entries) => Read(with, entries.Select(entry => (entry, "the same")).ToArray());
+    static Likeness Read(Likeness? with, (TarEntry Entry, string Words)[] entries)
+    {
+        using var bytes = new MemoryStream();
+        using (var tar = new System.Formats.Tar.TarWriter(bytes, System.Formats.Tar.TarEntryFormat.Gnu, true))
+            foreach (var (entry, words) in entries)
+            {
+                var one = new System.Formats.Tar.GnuTarEntry((System.Formats.Tar.TarEntryType)entry.Kind, entry.Path) { Uid = (int)entry.User, Mode = (UnixFileMode)entry.Mode };
+                if (entry.Kind == '0') one.DataStream = new MemoryStream(Encoding.UTF8.GetBytes(words));
+                if (entry.Link.Length > 0) one.LinkName = entry.Link;
+                tar.WriteEntry(one);
+            }
+        var like = new Likeness(with);
+        foreach (byte[] part in bytes.ToArray().Chunk(777)) like.Feed(part);
+        like.NeedWhole("");
+        return like;
+    }
+    static TarEntry Entry(string path, char kind = '0', string link = "", int mode = 420, long user = 1000) => new(path, kind, 0, default, link, mode, user);
+    string far = "./" + new string('x', 180);
+    var before = Of(null, Entry("./a"), Entry("./b", '1', "./a"), Entry("./c", '2', far), Entry(far));
+    Check(Of(before, Entry(far), Entry("./b"), Entry("./c", '2', far), Entry("./a", '1', "./b")).Others == 0, "Another order is another Linux.");
+    Check(Of(before, Entry("./a", user: 1001)).FirstOther == "a", "Another owner was not seen.");
+    Check(Of(before, Entry("./a", mode: 493)).Others == 1, "Other rights were not seen.");
+    Check(Of(before, Entry("./c", '2', far + "y")).Others == 1, "Another target was not seen.");
+    Check(Of(before, Entry("./new")).Others == 1, "A file that is missing was not seen.");
+    Check(Read(before, [(Entry("./a"), "other")]).Others == 1, "Another content was not seen.");
+    return Task.CompletedTask;
 });
 
 await Test("the words of WSL are read in both ways in which it writes them", () =>

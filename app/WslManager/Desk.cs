@@ -18,6 +18,15 @@ public interface IDesk
     bool HasVirtualization { get; }
     /// <summary>A window in which the person types commands of this Linux.</summary>
     void Open(Guid linux);
+    /// <summary>The same in a folder of Linux, in Windows Terminal ("terminal") or in PowerShell ("powershell").</summary>
+    void Open(Guid linux, string folder, string shell);
+    /// <summary>The PowerShell that Microsoft offers beside the one of Windows.</summary>
+    bool HasPowerShell { get; }
+    Task GetPowerShell(CancellationToken stop);
+    /// <summary>A file of text in the editor of Windows.</summary>
+    void Edit(string file);
+    /// <summary>Where a program of the Start menu lies, or null.</summary>
+    string? FolderOf(string name);
     void Show(string folder);
     /// <summary>The folder of this file, with the file chosen in it.</summary>
     void ShowFile(string file);
@@ -63,7 +72,46 @@ public sealed partial class WindowsDesk : IDesk
     /// <summary>Once the part of Windows for Linux runs, the processor names it and no longer says that it could.</summary>
     public bool HasVirtualization => IsProcessorFeaturePresent(21) || X86Base.IsSupported && (X86Base.CpuId(1, 0).Ecx >> 31 & 1) == 1;
 
-    public void Open(Guid linux) => Start(Program("wsl.exe"), "--distribution-id", linux.ToString("B"), "--cd", "~");
+    public void Open(Guid linux) => Open(linux, "~", "terminal");
+    public void Open(Guid linux, string folder, string shell)
+    {
+        string wsl = Program("wsl.exe"), id = linux.ToString("B");
+        // PowerShell reads its command as a script, so the folder stands in quotes of that language.
+        if (shell == "powershell") Start(PowerShell ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoLogo", "-NoExit", "-Command", $"& '{wsl}' --distribution-id '{id}' --cd '{folder.Replace("'", "''", StringComparison.Ordinal)}'");
+        // Windows Terminal takes a semicolon for the next command. Without it Windows opens its own window for commands.
+        else if (Terminal is { } terminal) Start(terminal, "new-tab", wsl, "--distribution-id", id, "--cd", folder.Replace(";", "\\;", StringComparison.Ordinal));
+        else Start(wsl, "--distribution-id", id, "--cd", folder);
+    }
+
+    private static string Apps => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps");
+    private static string? Terminal => Path.Combine(Apps, "wt.exe") is var file && File.Exists(file) ? file : null;
+    private static string? PowerShell => ((string[])[Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe"), Path.Combine(Apps, "pwsh.exe")]).FirstOrDefault(File.Exists);
+    public bool HasPowerShell => PowerShell is not null;
+
+    /// <summary>The program of Windows that installs programs. It shows its own progress, and the question of Windows comes from there.</summary>
+    public async Task GetPowerShell(CancellationToken stop)
+    {
+        Process? running;
+        try { running = Process.Start(new ProcessStartInfo(Path.Combine(Apps, "winget.exe"), "install --id Microsoft.PowerShell --exact --source winget") { UseShellExecute = true }); }
+        catch (Win32Exception) { Start("https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows"); return; }
+        if (running is null) return;
+        using (running) await running.WaitForExitAsync(stop).ConfigureAwait(false);
+        if (!HasPowerShell) throw new Problem(Problem.WindowsFailed, "", ("code", "winget " + running.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    public void Edit(string file) => Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe"), file);
+
+    public string? FolderOf(string name)
+    {
+        if (!OperatingSystem.IsWindows() || LinkOf(name) is not { } link) return null;
+        try
+        {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            return Path.GetDirectoryName((string)shell.CreateShortcut(link).TargetPath);
+        }
+        // Without the part of Windows that reads links nobody can say it.
+        catch (Exception error) when (error is COMException or ArgumentNullException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return null; }
+    }
     public void Show(string folder) => Start(folder);
     /// <summary>Explorer reads its line in a way of its own, so the quotes stand only around the path.</summary>
     public void ShowFile(string file) => Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{file}\""))?.Dispose();
@@ -72,15 +120,20 @@ public sealed partial class WindowsDesk : IDesk
 
     public bool OpenProgram(string name)
     {
+        if (LinkOf(name) is not { } link) return false;
+        Start(link);
+        return true;
+    }
+
+    private static string? LinkOf(string name)
+    {
         foreach (var menu in (Environment.SpecialFolder[])[Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.CommonStartMenu])
         {
             string folder = Environment.GetFolderPath(menu);
             if (folder.Length == 0 || !Directory.Exists(folder)) continue;
-            if (Directory.EnumerateFiles(folder, name + ".lnk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).FirstOrDefault() is not { } link) continue;
-            Start(link);
-            return true;
+            if (Directory.EnumerateFiles(folder, name + ".lnk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).FirstOrDefault() is { } link) return link;
         }
-        return false;
+        return null;
     }
 
     /// <summary>

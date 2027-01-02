@@ -12,7 +12,7 @@ internal sealed class LinuxPanel : SidePanel
     private readonly RowState state = new();
     private readonly StackPanel backups = new(), without = new(), disks = new();
     private readonly TextBlock how = Words.Small(Lang.Say("details.backups.why"));
-    private readonly LineButton files, plan, room, updates, access, ssh;
+    private readonly LineButton files, plan, room, updates, access, ssh, own;
     private readonly Fact disk = new(Lang.Say("facts.disk")) { CanCopy = true }, kind = new(Lang.Say("facts.kind")), login = new(Lang.Say("facts.login")), origin = new(Lang.Say("facts.origin"));
     private readonly PanelLine back;
     private readonly Command open, save, beside;
@@ -28,6 +28,7 @@ internal sealed class LinuxPanel : SidePanel
         room = States.Leads("freeSpace", Lang.Say("details.room"), "", () => window.ShowRoom(row!));
         updates = States.Leads("download", Lang.Say("details.updates"), Lang.Say("details.updates.why"), () => window.ShowUpdates(row!));
         access = States.Leads("key", Lang.Say("details.access"), "", () => window.ShowAccess(row!));
+        own = States.Leads("adjustments", Lang.Say("details.conf"), Lang.Say("details.conf.why"), () => window.ShowSettingsOf(row!));
         plan = States.Leads("calendar", Lang.Say("details.plan"), "", () => { window.ShowPlan(row!); return Task.CompletedTask; });
         open = new Command(Lang.Say("do.open"), () => window.Starts(row!, () => manager.Open(row!.Target)), "terminal");
         save = new Command(Lang.Say("do.backup"), () => CloseFirst.BeginBackup(window, manager, row!), "backup");
@@ -38,7 +39,7 @@ internal sealed class LinuxPanel : SidePanel
         var facts = new Disclosure(Lang.Say("facts.show"), Lang.Say("facts.hide"), new Stack(new FactGrid(origin, kind, login), back, disks));
         Status = state;
         ssh = States.Leads("key", Lang.Say("ssh.details"), "", () => window.ShowSsh(row!));
-        Body = new Stack(disk, files, ssh, Words.Section(Lang.Say("details.backups")), plan, how, backups, without, Words.Section(Lang.Say("details.more")), updates, room, access, facts);
+        Body = new Stack(disk, files, ssh, Words.Section(Lang.Say("details.backups")), plan, how, backups, without, Words.Section(Lang.Say("details.more")), updates, room, access, own, facts);
         SetCommands(save, open);
     }
 

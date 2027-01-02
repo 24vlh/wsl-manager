@@ -10,6 +10,11 @@ public partial interface IManager
     Task<IReadOnlyList<Tool>> MoreTools(Target linux, CancellationToken stop);
     /// <summary>Bring these to their newest version.</summary>
     IWork UpdateTools(Target linux, IReadOnlyList<Tool> tools);
+    /// <summary>The versions in which a tool can be had, the recommended one first. Empty while its maker doesn't answer.</summary>
+    Task<IReadOnlyList<ToolVersion>> VersionsOf(Target linux, Tool tool, CancellationToken stop);
+    /// <summary>Give a tool that is there another version. No other tool changes.</summary>
+    /// <param name="isHeld">Later updates stay on it.</param>
+    IWork ChangeTool(Target linux, Tool tool, ToolVersion version, bool isHeld);
     /// <summary>Turn one of the two settings off. <see cref="AddTools"/> turns it on.</summary>
     Task TurnOff(Target linux, string setting);
 
@@ -49,16 +54,20 @@ public sealed partial class Manager
     {
         var coming = works.Values.Where(work => work.IsRunning && work.IsAbout(linux.Id)).SelectMany(work => work.Tools).ToHashSet();
         return [.. tools.Select(tool => new Tool(tool.Id, tool.IsThere ? $"{NameOf(tool.Id)} {tool.Version}".TrimEnd() : NameOf(tool.Id), tool.Bytes, tool.IsThere, [.. tool.Brings.Select(NameOf)],
-            tool.IsThere ? null : tool.Versions.Count > 0 ? tool.Versions : tool.Version.Length > 0 ? [new(tool.Version, tool.Version)] : null, !tool.IsThere && coming.Contains(tool.Id)))];
+            tool.IsThere ? null : tool.Versions.Count > 0 ? tool.Versions : tool.Version.Length > 0 ? [new(tool.Version, tool.Version)] : null, !tool.IsThere && coming.Contains(tool.Id)) { Version = tool.IsThere ? tool.Version : "" })];
     }
 
     /// <summary>Who takes the newest gets each newer one later, too. Another choice is kept. A line of Node.js is always kept, because its source is one of that line alone.</summary>
-    private static Dictionary<string, string> Kept(IReadOnlyList<Tool> tools) => tools.Where(tool => tool.Chosen.Length > 0 && (tool.Id == "node" || tool.Chosen != tool.Versions?[0].Id)).ToDictionary(tool => tool.Id, tool => tool.Chosen);
+    private static Dictionary<string, string> Kept(IReadOnlyList<Tool> tools) => tools.Where(tool => tool.Chosen.Length > 0 && IsHeld(tool, tool.Chosen, tool.Versions)).ToDictionary(tool => tool.Id, tool => tool.Chosen);
+
+    internal static bool IsHeld(Tool tool, string version, IReadOnlyList<ToolVersion>? all) => tool.Id == "node" || version != all?[0].Id;
 
     public Task<IReadOnlyList<Tool>> Tools(Target linux, CancellationToken stop) => Of<IReadOnlyList<Tool>>(linux, async () => Named(linux, await engine.Tools(linux, stop).ConfigureAwait(false)), stop);
     public Task<IReadOnlyList<Tool>> MoreTools(Target linux, CancellationToken stop) => Of<IReadOnlyList<Tool>>(linux, async () => Named(linux, await engine.MoreTools(linux, stop).ConfigureAwait(false)), stop);
     public IWork AddTools(Target linux, IReadOnlyList<Tool> tools) => Work(engine.AddTools(linux, [.. tools.Select(tool => tool.Id)], Kept(tools)));
     public IWork UpdateTools(Target linux, IReadOnlyList<Tool> tools) => Work(engine.UpdateTools(linux, [.. tools.Select(tool => tool.Id)]));
+    public Task<IReadOnlyList<ToolVersion>> VersionsOf(Target linux, Tool tool, CancellationToken stop) => Of(linux, () => engine.VersionsOf(linux, tool.Id, stop), stop);
+    public IWork ChangeTool(Target linux, Tool tool, ToolVersion version, bool isHeld) => Work(engine.ChangeTool(linux, tool.Id, version.Id, isHeld));
     public Task TurnOff(Target linux, string setting) => Of(linux, async () => { await engine.TurnOff(linux, setting, closing.Token).ConfigureAwait(false); return true; }, closing.Token);
 
     public Task<IReadOnlyList<SetupPart>> CheckSetup(Target linux, SetupLevel level, CancellationToken stop) => Of(linux, () => engine.CheckSetup(linux, level, stop), stop);

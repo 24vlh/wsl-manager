@@ -6,7 +6,7 @@ body:
     attributes:
       label: Version of WSL Manager, of Windows, of WSL and of your Linux
       description: The last part of Settings names the app. The command wsl --version names WSL and Windows.
-      placeholder: 1.0.0-rc.1, Windows 11 25H2, WSL 3.0.5, Debian 13
+      placeholder: 1.0.0-rc.2, Windows 11 25H2, WSL 3.0.5, Debian 13
     validations:
       required: true
   - type: textarea

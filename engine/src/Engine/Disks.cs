@@ -114,7 +114,8 @@ public sealed partial class Engine
                 // Docker leaves its disks behind as well. Only Docker can do something with them.
                 if (!used.Contains(Full(file)) && (Judge(file, null) ?? Unread(file)) is { } disk && Owner(new Linux(Guid.Empty, disk.Name, folder)).Length == 0) found(disk);
             }
-            else if (!places.Contains(folder) && !IsDeleted(file) && (Description.Read(Description.BesideBackup(file)) is { Name.Length: > 0 }
+            // A whole disk can be a backup as well.
+            if (!places.Contains(folder) && !IsDeleted(file) && (Description.Read(Description.BesideBackup(file)) is { Name.Length: > 0 }
                 || file.EndsWith(Checksum.Beside(""), StringComparison.OrdinalIgnoreCase) && file[..^Checksum.Beside("").Length] is var one && File.Exists(one) && CanBeBackup(one)))
             {
                 places.Add(folder);
@@ -168,7 +169,7 @@ public sealed partial class Engine
 
     /// <summary>A disk of which nobody can say what it holds: another program keeps it for itself, or it is damaged. Null for a file that only has such a name.</summary>
     private static FoundDisk? Unread(string file) => Vhdx.IsDisk(file) != false && new FileInfo(file) is { Exists: true } now
-        ? new FoundDisk(file, now.Length, now.LastWriteTimeUtc, "", DiskMatch.Perhaps, Description.Read(Path.Combine(now.DirectoryName!, Description.BesideDisk))?.Name ?? "", IsDeleted(file), From: FromBin(file)) : null;
+        ? new FoundDisk(file, now.Length, now.LastWriteTimeUtc, "", DiskMatch.Perhaps, Description.OfDisk(file)?.Name ?? "", IsDeleted(file), From: FromBin(file)) : null;
 
     /// <summary>What a file is for the missing disk. Null when it is surely another one.</summary>
     private FoundDisk? Judge(string file, SeenDisk? missing)
@@ -176,10 +177,12 @@ public sealed partial class Engine
         var now = new FileInfo(file);
         if (!now.Exists) return null;
         string identity = Files.Identity(file);
+        // A backup of the missing one has its number too. It comes back as a backup and not by being used up.
+        if (missing is not null && IsKept(file)) return null;
         if (identity.Length == 0 || missing is { Identity.Length: > 0 } && missing.Identity != identity) return null;
         // Drives with a file system of cameras and sticks keep the local time, which moves by an hour twice a year.
         var match = missing is not { Identity.Length: > 0 } ? DiskMatch.Perhaps : now.LastWriteTimeUtc < missing.Changed.AddHours(-2) ? DiskMatch.Older : DiskMatch.Same;
-        var about = Description.Read(Path.Combine(Path.GetDirectoryName(file)!, Description.BesideDisk));
+        var about = Description.OfDisk(file);
         var (holds, system, release) = LinuxDisk.Look(file);
         return new FoundDisk(file, now.Length, now.LastWriteTimeUtc, identity, match, about?.Name ?? "", IsDeleted(file), about is { System.Length: > 0 } ? about.System : system, about is { Release.Length: > 0 } ? about.Release : release, holds, FromBin(file), Files.Account(file));
     }
@@ -194,6 +197,9 @@ public sealed partial class Engine
         if (Wsl.List().FirstOrDefault(linux => linux.Id != target.Id && (Inside(linux.Folder, folder) || Inside(folder, linux.Folder))) is { } near) throw new Problem(Problem.FolderUsed, "", ("folder", folder), ("name", near.Name));
         return Add("use-disk", [.. Of(now), ("disk", now.DiskFile), ("file", file), .. Chosen(disk)]);
     }
+
+    /// <summary>This disk is a backup of this app.</summary>
+    public static bool IsKept(string disk) => Description.Read(Description.BesideBackup(disk)) is { Name.Length: > 0 };
 
     /// <summary>A disk that is not on the list becomes a Linux, in its place. Nothing is copied. When it does not start, it is as it was and not on the list.</summary>
     /// <param name="isTrusted">The person said yes to a disk that somebody else made. Without that it is refused.</param>
@@ -250,6 +256,7 @@ public sealed partial class Engine
     {
         string folder = Path.GetDirectoryName(disk.File)!;
         CheckChosen(disk);
+        if (IsKept(disk.File)) throw new ArgumentException("A backup is only copied. Otherwise it would be none any more.", nameof(disk));
         // Two accounts that write to one disk destroy it. A copy only reads it.
         if (Files.Account(disk.File) is { Length: > 0 } account) throw new Problem(Problem.OtherAccount, "", ("account", account), ("file", disk.File));
         if (Wsl.List().FirstOrDefault(linux => Inside(linux.Folder, folder) || Inside(folder, linux.Folder)) is { } near) throw new Problem(Problem.FolderUsed, "", ("folder", folder), ("name", near.Name));

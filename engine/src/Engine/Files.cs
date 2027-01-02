@@ -140,6 +140,27 @@ public sealed partial class Files(Action<string>? at = null)
     /// <summary>The ID that a virtual disk carries in itself. Nothing when it has none or cannot be read now.</summary>
     public string Identity(string disk) => DiskId?.Invoke(disk) ?? Vhdx.Identity(disk);
 
+    public Action<string, string>? RightsOf { get; init; }
+    /// <summary>A folder can be opened by the same people as another one. What that one has from the folders above it is written down, because the new one lies elsewhere.</summary>
+    public void GiveRights(string from, string to)
+    {
+        if (RightsOf is not null) { RightsOf(from, to); return; }
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            var rights = new DirectoryInfo(from).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access);
+            rights.SetAccessRuleProtection(true, true);
+            var given = new System.Security.AccessControl.DirectorySecurity();
+            given.SetSecurityDescriptorSddlForm(rights.GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access), System.Security.AccessControl.AccessControlSections.Access);
+            Directory.CreateDirectory(to);
+            new DirectoryInfo(to).SetAccessControl(given);
+        }
+        catch (UnauthorizedAccessException error) { throw new Problem(Problem.AccessRefused, error.Message, ("folder", to)); }
+        // A drive such as exFAT knows no rights.
+        catch (Exception error) when (error is NotSupportedException or InvalidOperationException) { throw new Problem(Problem.AccessRefused, error.Message, ("folder", to)); }
+        catch (IOException error) { throw Explain(error, to); }
+    }
+
     public Func<string, string>? AccountOf { get; init; }
     /// <summary>
     /// The other account of this PC that made this disk, by its name. Empty when it is of this person, of Windows itself, or of an account that is gone, for example from an earlier Windows.

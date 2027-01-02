@@ -12,13 +12,15 @@ public sealed partial class Engine
     public bool? KeepsRunning() => Idle.IsOn(ReadSettings().Text);
 
     /// <summary>Counts from the next start of WSL. Everything else in the file stays, and the file before is kept in the folder of the data.</summary>
-    public void KeepRunning(bool on)
+    public void KeepRunning(bool on) => WriteSettings(text => Idle.Change(text, on));
+
+    private void WriteSettings(Func<string, string> change)
     {
         // Another program can write the file in the same moment. Then its text counts, and the change is made once more in that one.
         for (int left = 5; ; left--)
         {
             var (before, text) = ReadSettings();
-            string after = Idle.Change(text, on);
+            string after = change(text);
             if (after == text) return;
             // This one has to lie beside the file for a moment, because Windows exchanges two files at once only on the same drive.
             string fresh = $"{WslSettings}.{Guid.NewGuid():N}.tmp";
@@ -59,7 +61,7 @@ public sealed partial class Engine
     }
 }
 
-/// <summary>Two lines in the settings of WSL. The scripts of "wsl" follow the same rules, so a change in one shows in the other.</summary>
+/// <summary>Two lines in the settings of WSL. The scripts of "wsl" write the same two, so a change in one shows in the other.</summary>
 internal static partial class Idle
 {
     private static readonly (string Section, string Key)[] keys = [("general", "instanceIdleTimeout"), ("wsl2", "vmIdleTimeout")];
@@ -96,26 +98,42 @@ internal static partial class Idle
         return lines;
     }
 
-    public static bool? IsOn(string text)
+    /// <summary>
+    /// The first of the two decides. A Linux whose own time never ends stays open, and WSL counts the other time only when no Linux is open at all.
+    /// The scripts of "wsl" ask for both and call one alone a value by hand.
+    /// </summary>
+    public static bool? IsOn(string text) => Values(text) is [{ } own, _] && Never().IsMatch(own) ? true : Values(text).All(value => value is null) ? false : null;
+
+    private static string?[] Values(string text)
     {
         var lines = Lines(text);
-        string?[] values = [.. keys.Select(key => lines.Find(line => line.Is(key))?.Value)];
-        return values.All(value => value is not null && Never().IsMatch(value)) ? true : values.All(value => value is null) ? false : null;
+        return [.. keys.Select(key => lines.Find(line => line.Is(key))?.Value)];
     }
 
     /// <summary>The new text of the file. Everything else in it stays. An empty text means that the file is not needed.</summary>
     public static string Change(string text, bool on)
     {
-        if (IsOn(text) == on) return text;
+        // Turned on it writes both, as the scripts of "wsl" do.
+        if (Values(text).All(value => on ? value is not null && Never().IsMatch(value) : value is null)) return text;
+        return Set(text, [.. keys.Select(key => (key.Section, key.Key, on ? "-1" : null))]);
+    }
+
+    /// <summary>What a setting says, as it stands there. Null when it is missing or says nothing.</summary>
+    public static string? Get(string text, string section, string key) => Lines(text).Find(line => line.Is((section, key)))?.Value is { Length: > 0 } value ? value : null;
+
+    /// <summary>The same text with other values. Null takes a setting out. Everything else in the file stays.</summary>
+    public static string Set(string text, params (string Section, string Key, string? Value)[] wanted)
+    {
         var lines = Lines(text);
         string end = Break().Match(text) is { Success: true } found ? found.Value : "\r\n";
-        foreach (var key in keys)
+        foreach (var (section, name, value) in wanted)
         {
+            var key = (Section: section, Key: name);
             var old = lines.FindAll(line => line.Is(key));
-            if (!on) foreach (var line in old) Drop(lines, line);
+            if (value is null) foreach (var line in old) Drop(lines, line);
             else if (old.Count > 0)
             {
-                old[0].Text = Value().Replace(old[0].Text, "${1}-1${3}${4}");
+                old[0].Text = Value().Replace(old[0].Text, part => part.Groups[1].Value + value + part.Groups[3].Value + part.Groups[4].Value);
                 lines.RemoveAll(line => line != old[0] && line.Is(key));
             }
             else
@@ -128,7 +146,7 @@ internal static partial class Idle
                     lines.Add(new($"[{key.Section}]{end}", key.Section, true));
                 }
                 lines[at].End(end);
-                lines.Insert(at + 1, new($"{key.Key}=-1{end}", key.Section, false, key.Key, "-1"));
+                lines.Insert(at + 1, new($"{key.Key}={value}{end}", key.Section, false, key.Key, value));
             }
         }
         string result = string.Concat(lines.Select(line => line.Text));

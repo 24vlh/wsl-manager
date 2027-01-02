@@ -23,6 +23,7 @@ public sealed class MainWindow : AppShell
     private readonly ResultHeader answer = new() { IsSmall = true };
     private readonly RecordList<Row> list = new(Lang.Say("list.name"), row => row.Linux.Id, row => row.Linux.Name);
     private readonly SearchField search = new(Lang.Say("app.search"));
+    private readonly FilterBar which;
     private readonly ListPage page;
     private readonly LinuxPage start;
     private readonly BackupsPage backups;
@@ -69,6 +70,10 @@ public sealed class MainWindow : AppShell
             Draw();
         };
 
+        static bool Runs(LinuxRow row) => row.Now == RowNow.Running;
+        which = FilterBar.OneOf(new Filter(Lang.Say("which.all"), () => pc?.Linux.Count ?? 0), new Filter(Lang.Say("which.runs"), () => pc?.Linux.Count(Runs) ?? 0), new Filter(Lang.Say("which.off"), () => pc?.Linux.Count(row => !Runs(row)) ?? 0));
+        which.Changed += Draw;
+
         Command install = null!;
         install = new Command(Lang.Say("app.install"), () =>
         {
@@ -81,7 +86,7 @@ public sealed class MainWindow : AppShell
         var off = new Command(Lang.Say("app.off"), () => WindowsPanel.ShutDown(this, manager, closing.Token), "shutDown");
         var windows = new Command(Lang.Say("app.windows"), ShowWindows, "laptop");
         developers = new Developers(this, manager);
-        page = new ListPage(new Stack(answer, questions, list)) { Tools = new Ends(search, new Cluster(add.Button(Look.Quiet), install.Button(), new MenuButton(Lang.Say("app.more"), () => [off, windows]))) };
+        page = new ListPage(new Stack(answer, questions, list)) { Tools = new Ends(new Cluster(search, which), new Cluster(add.Button(Look.Quiet), install.Button(), new MenuButton(Lang.Say("app.more"), () => [off, windows]))) };
         start = new LinuxPage(page);
         var linux = systems = AddPage("Linux", () => start);
         linux.HelpSubject = "start";
@@ -244,8 +249,10 @@ public sealed class MainWindow : AppShell
         [
             Show("do.details", () => ShowDetails(row), "information"),
             Runs(Do("do.files", () => Starts(row, () => manager.OpenFiles(row.Target)), "openFolder")),
+            Runs(Show("do.openin", () => Open(new OpenInPanel(row, manager, (folder, shell) => Starts(row, () => manager.OpenIn(row.Target, folder, shell)))), "openTerminal")),
             Show("do.backup.note", () => CloseFirst.BeginBackup(this, manager, row, asksNote: true), "backup"),
             null,
+            Show("do.rename", () => ShowRename(row), "edit"),
             Show("do.copy", () => ShowCopy(row), "clone"),
             Do("do.rebuild", () => ShowRebuild(row), "addComputer"),
             Show("do.move", () => ShowMove(row), "remap"),
@@ -443,8 +450,9 @@ public sealed class MainWindow : AppShell
     internal int GoodBackups(string linux) => backups.Good(linux);
     internal void Removed(Saved backup) { if (Panel is BackupPanel panel && panel.Backup.File == backup.File) ClosePanel(); }
 
-    private void ShowCopy(LinuxRow row) => Open(new SecondPanel(pc!, row, (name, folder) => CloseFirst.Quiet(this, manager, row, "copy", use => manager.Copy(row.Target, name, folder, use))));
-    private void ShowMove(LinuxRow row) => Open(new MovePanel(pc!, row, folder => CloseFirst.Quiet(this, manager, row, "move", use => manager.Move(row.Target, folder, use))));
+    private void ShowCopy(LinuxRow row) => Open(new SecondPanel(pc!, row, (name, folder, keepsRights) => CloseFirst.Quiet(this, manager, row, "copy", use => manager.Copy(row.Target, name, folder, use, keepsRights))));
+    private void ShowRename(LinuxRow row) => Open(new RenamePanel(pc!, row, backups.Good(row.Name), name => CloseFirst.Quiet(this, manager, row, "rename", use => manager.Rename(row.Target, name, use))));
+    private void ShowMove(LinuxRow row) => Open(new MovePanel(pc!, row, (folder, keepsRights) => CloseFirst.Quiet(this, manager, row, "move", use => manager.Move(row.Target, folder, use, keepsRights))));
     internal Task ShowTools(LinuxRow row) => developers.Show(row);
     private Task<bool> ShowRebuild(LinuxRow row)
     {
@@ -469,8 +477,43 @@ public sealed class MainWindow : AppShell
     {
         var panel = open ?? new AddPanel();
         return panel.Ask(this, Asked.Drives, async stop => (Others: await manager.Others(stop), Chosen: file.Length > 0 ? await manager.Recognise(file, stop) : null), found => panel.Fill(pc!, found.Others, found.Chosen,
-            (one, name, asCopy, folder) => { Follow(manager.Add(one, name, asCopy, folder), one.System, others: () => ShowAdd()); return Task.CompletedTask; },
+            async (one, name, asCopy, folder) => { if (asCopy && one.IsDisk && await manager.IsInUse(one.File) && !await CloseForCopy(one)) return; Follow(manager.Add(one, name, asCopy, folder), one.System, others: () => ShowAdd()); },
             () => Pick.File("linux", Files) is { } chosen ? ShowAdd(chosen, panel) : Task.CompletedTask, ShowLost));
+    }
+    /// <summary>A disk in use can't be copied whole. Shutting WSL down frees it, and the person sees before what ends.</summary>
+    private async Task<bool> CloseForCopy(FoundLinux one)
+    {
+        var ends = await manager.Ends(closing.Token);
+        var busy = ends.Where(ending => !ending.Use.IsFree).ToArray();
+        if (!await Ask(new ConfirmPanel(Lang.Say("busy.ask", one.Name), Lang.Say("busy.go"), Lang.Say("busy.why", one.File), danger: busy.Length > 0).With(new Stack([.. busy.Length > 0 ? [Words.Section(Lang.Say("close.title")), Words.Small(Lang.Say("close.lost")), .. busy.Select(WindowsPanel.Line)] : (UIElement[])[], new PanelLine("play", Lang.Say("busy.after"), Lang.Say("busy.after.why"))])))) return false;
+        await manager.ShutDown(ends);
+        return true;
+    }
+    internal Task<bool> ShowWslSettings()
+    {
+        var panel = new WslSettingsPanel();
+        return panel.Ask(this, Asked.Windows, manager.WslSettings, now => panel.Fill(this, manager, now));
+    }
+    internal Task<bool> ShowSettingsOf(LinuxRow row)
+    {
+        var panel = new LinuxSettingsPanel(row);
+        return panel.Ask(this, Asked.Linux(row), stop => manager.SettingsOf(row.Target, stop), now => panel.Fill(this, manager, now));
+    }
+    internal Task<bool> ShowReleases(SidePanel from, WindowsPart part)
+    {
+        var panel = new ReleasesPanel(from);
+        return panel.Ask(this, Asked.Windows, manager.WslReleases, all => panel.Fill(this, manager, part, all));
+    }
+    internal Task<bool> ShowNeeds(SidePanel? from = null)
+    {
+        var panel = new NeedsPanel(from);
+        return panel.Ask(this, Asked.Windows, manager.Needs, all => panel.Fill(this, manager, all));
+    }
+    internal void ShowTry(Saved backup)
+    {
+        long needs = (Named(backup.Linux)?.Bytes ?? backup.Bytes * 3) + (1L << 30);
+        string drive = pc!.Drives.MaxBy(one => one.Free)!.Name;
+        Open(new TryPanel(backup, drive + @"\Linux", needs, folder => { Follow(manager.Try(backup, folder), backup.System, new Command(Lang.Say("saved.details"), () => ShowBackup(backup), "information")); return Task.CompletedTask; }));
     }
     internal Task<bool> ShowWindows()
     {
@@ -480,6 +523,11 @@ public sealed class MainWindow : AppShell
     internal Task<bool> ShowRepair(SidePanel? from = null)
     {
         var panel = new RepairPanel { Previous = from };
+        return panel.Ask(this, Asked.Windows, manager.Ends, ends => panel.Fill(this, manager, ends));
+    }
+    internal Task<bool> ShowNetwork()
+    {
+        var panel = new NetworkPanel();
         return panel.Ask(this, Asked.Windows, manager.Ends, ends => panel.Fill(this, manager, ends));
     }
     internal Task ChooseDisk(LinuxRow row)
@@ -566,6 +614,7 @@ public sealed class MainWindow : AppShell
         Lead();
         if (hasBegun) return;
         hasBegun = true;
+        if (manager.LooksForNewer) _ = TellNewer();
         // The person said yes to these before Windows restarted.
         foreach (var work in manager.Unfinished().Where(work => work.GoesOn && work != installs)) GoOn(work);
     }
@@ -635,7 +684,7 @@ public sealed class MainWindow : AppShell
         catch (Exception error) when (error is Problem or IOException or UnauthorizedAccessException) { app.Data.Log("The search for an earlier Linux ended with a problem: " + error); }
         if (start.First != waits && !isAsked) return;
         start.First = form = found.Count > 0
-            ? FirstPages.Found(found, all => { start.First = null; foreach (var one in all) Follow(manager.Add(one, one.Name, !one.IsDisk || one.Account.Length > 0), one.System); }, () => Fresh(isAsked: true))
+            ? FirstPages.Found(found, all => { start.First = null; foreach (var one in all) Follow(manager.Add(one, one.Name, one.IsOnlyCopied), one.System); }, () => Fresh(isAsked: true))
             : new NewLinux(pc!, Download, wish => Install(manager.Install(wish)), () => ShowAdd()).Page();
     }
 
@@ -645,7 +694,7 @@ public sealed class MainWindow : AppShell
         Page = systems;
         void Ready() => start.First = InstallPage.Ready(this, work, pc!.Proposal.BackupFolder, manager, () => start.First = null);
         async Task<bool> Password() => (await manager.Look(closing.Token)).Linux.FirstOrDefault(row => row.Name == work.Now.Name) is { } made && await manager.ChoosePassword(made.Target, work.User);
-        var place = InstallPage.Make(this, work, () => { if (work.AsksPassword) start.First = FirstPages.Password(work.Now.Name, work.User, Password, Ready); else Ready(); },
+        var place = InstallPage.Make(this, work, pc!.IsEmpty, () => { if (work.AsksPassword) start.First = FirstPages.Password(work.Now.Name, work.User, Password, Ready); else Ready(); },
             () => start.First = FirstPages.Restart(work.Now.Name, manager.OpensAgain, manager.RestartPc, () => Close()), async job =>
         {
             Jobs.Remove(job);
@@ -663,7 +712,8 @@ public sealed class MainWindow : AppShell
     private void Draw()
     {
         if (pc is null) return;
-        list.SetItems(Sorted().Where(row => search.Finds(row.Name, row.System)).Select(row => new Row(row, row.Id == chosen)));
+        list.SetItems(Sorted().Where(row => search.Finds(row.Name, row.System) && (!which.IsFiltering || which.Filters[1].IsOn == (row.Now == RowNow.Running))).Select(row => new Row(row, row.Id == chosen)));
+        which.Refresh();
         page.Foot = string.Join("     ", pc.Drives.Select(drive => Lang.Say("list.free", drive.Name, Lang.Size(drive.Free))));
         if (pc.Linux.Count > 0) Answers.Fill(answer, pc);
         if (Answers.Cut(pc, work => (Panel as WorkPanel)?.Work == work || start.First is not null && installs == work) is { } cut) Ask(cut);
@@ -741,6 +791,29 @@ public sealed class MainWindow : AppShell
         return line;
     }
 
+    /// <summary>The one question that the app asks by itself, and only when the person turned it on. It says no fact about the PC.</summary>
+    private async Task TellNewer()
+    {
+        try
+        {
+            if (await manager.NewestApp(closing.Token) is not { IsNewer: true } newer) return;
+            Notice line = null!;
+            line = new Notice
+            {
+                Outcome = Outcome.Information, Message = Lang.Say("newer.is", newer.Version, Manager.Version),
+                Action = new Command(Lang.Say("newer.see"), () => Outside.Web(Published + "/releases"), "open").Button(), OtherAction = new Command(Lang.Say("newer.later"), () => questions.Remove(line)).Button(Look.Quiet)
+            };
+            questions.Add(line);
+        }
+        catch (Exception error) when (error is Problem or OperationCanceledException) { }
+    }
+
+    private SettingLine[] Terminal()
+    {
+        var which = SettingLine.Choose("terminal", Lang.Say("settings.shell"), Lang.Say("settings.shell.why"), () => manager.Shell, value => manager.Shell = value, "terminal", ("terminal", "Windows Terminal"), ("powershell", "PowerShell"));
+        return manager.HasPowerShell ? [which] : [which, new SettingLine("download", Lang.Say("settings.powershell"), Lang.Say("settings.powershell.why"), new Command(Lang.Say("settings.powershell.go"), () => manager.GetPowerShell()).Button())];
+    }
+
     private const string Published = "https://github.com/24vlh/wsl-manager";
 
     /// <summary>Nothing of this happens by itself. Each button asks or opens one thing, when the person presses it.</summary>
@@ -757,7 +830,7 @@ public sealed class MainWindow : AppShell
             }).Button());
         return
         [
-            look, Web("download", "settings.releases", Published + "/releases"),
+            look, SettingLine.Switch("notifications", Lang.Say("settings.tellnew"), Lang.Say("settings.tellnew.why"), () => manager.LooksForNewer, on => manager.LooksForNewer = on), Web("download", "settings.releases", Published + "/releases"),
             Web("contents", "settings.manual", Published + "#readme"),
             Web("message", "settings.issue", Published + "/issues")
         ];
@@ -782,7 +855,7 @@ public sealed class MainWindow : AppShell
         Body = new SettingsPage(app)
             .Add(Lang.Say("settings.screen"), SettingsPage.Look(app), SettingsPage.Accent(app), SettingsPage.TextSize(app), SettingsPage.Compact(app), SettingsPage.LanguageChoice(app))
             .Add("SSH", keysLine = new SettingLine("key", Lang.Say("ssh.keys.list"), ssh.Known, new Command(Lang.Say("ssh.manage"), () => { Page = keys; ClosePanel(); }).Button()))
-            .Add(Lang.Say("settings.linux"), new SettingLine("laptop", Lang.Say("windows.title"), Lang.Say("settings.update.why"), new Command(Lang.Say("settings.update"), ShowWindows).Button()), Runs(), NewFolder(), Backups(), SettingsPage.Messages(app, Lang.Say("settings.tells")))
+            .Add(Lang.Say("settings.linux"), [new SettingLine("laptop", Lang.Say("windows.title"), Lang.Say("settings.update.why"), new Command(Lang.Say("settings.update"), ShowWindows).Button()), new SettingLine("memory", Lang.Say("settings.wslconf"), Lang.Say("settings.wslconf.why"), new Command(Lang.Say("settings.wslconf.go"), ShowWslSettings).Button()), Runs(), .. Terminal(), NewFolder(), Backups(), SettingsPage.Messages(app, Lang.Say("settings.tells"))])
             .Add(Lang.Say("settings.app"), [.. Publisher(), new SettingLine("report", Lang.Say("settings.report"), Lang.Say("settings.report.why"), new Command(Lang.Say("settings.report.go"), () => { Support().Open(this); }).Button()),
                 SettingsPage.Kept(app), SettingsPage.About(app)])
     };

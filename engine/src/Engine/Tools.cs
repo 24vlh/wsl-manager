@@ -113,6 +113,29 @@ public sealed partial class Engine
     /// <summary>Bring tools to their newest version. One that is missing comes too.</summary>
     public Job UpdateTools(Target target, IReadOnlyList<string> tools) => Tools(target, tools, "1");
 
+    /// <summary>The versions in which a tool can be had, the recommended one first. Empty for a tool that has only one, and while its maker doesn't answer.</summary>
+    public async Task<IReadOnlyList<ToolVersion>> VersionsOf(Target target, string tool, CancellationToken stop = default)
+    {
+        string called = (await Ask(Known(target).Id, "", ". /etc/os-release; echo \"$ID\"", [], stop).ConfigureAwait(false)).Trim();
+        if (!Enum.TryParse<Distro>(called, true, out var system)) throw new Problem(Problem.NoTools, called, ("system", called), ("systems", string.Join(", ", Enum.GetNames<Distro>())));
+        using var soon = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        soon.CancelAfter(VersionPatience);
+        try { return await versions.Of(tool, system, soon.Token).WaitAsync(soon.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return []; }
+    }
+
+    /// <summary>Whether a person can choose the version of this tool.</summary>
+    public static bool HasVersions(string tool) => Versions.Tools.Contains(tool);
+
+    /// <summary>Give a tool that is there another version, a newer or an older one. What it needs and every other tool stay as they are.</summary>
+    /// <param name="version">One of <see cref="VersionsOf"/>, by its ID.</param>
+    /// <param name="isHeld">Each later update stays on this line. Otherwise it is only the version of today, and updates go on to every newer one.</param>
+    public Job ChangeTool(Target target, string tool, string version, bool isHeld)
+    {
+        if (!HasVersions(tool) || !VersionId().IsMatch(version)) throw new ArgumentException($"No such version: {tool} {version}", nameof(version));
+        return Add("tool", [.. Of(Known(target)), ("tools", tool), ("versions", $"{tool}={version}"), ("held", isHeld ? "1" : "")]);
+    }
+
     private Job Tools(Target target, IReadOnlyList<string> tools, string update, IReadOnlyDictionary<string, string>? chosen = null)
     {
         if (tools.Count == 0 || tools.Except(AllTools).Any()) throw new ArgumentException("No such tool: " + string.Join(", ", tools), nameof(tools));
@@ -217,6 +240,8 @@ public sealed partial class Engine
                     // Corepack remembers the version for each login, and one that never had any takes the newest. With a Node.js that has no Corepack any more, "pnpm" answers before a version was ordered, so its number counts.
                     ? script.Replace("! pnpm --version >/dev/null 2>&1", $"[[ $(pnpm --version 2>/dev/null). != {line}.* || $(su - \"$user\" -c 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version' 2>/dev/null). != {line}.* ]]").Replace("! $update || run_node su - \"$user\"", "run_node su - \"$user\"").Replace("pnpm@latest", "pnpm@" + line)
                     : Regex.Replace(script, $@"(?m)^( *run_node pnpm add -g (?:\S+ )*){Regex.Escape(name)}(?= |\r?$)", $"$1{name}@{line}");
+        // One that is there in another line counts as missing. So it is changed, and what it needs stays.
+        script = script.Replace("if ! $update && tool_version \"$tool\" >/dev/null 2>&1; then say", "if ! $update && tool_version \"$tool\" >/dev/null 2>&1 && in_line \"$tool\"; then say");
         script = script.Replace("pnpm add -g \"${node_packages[$tool]}\"", "pnpm add -g \"${node_packages[$tool]}${lines[$tool]:+@${lines[$tool]}}\"");
         string system = Encoding.UTF8.GetString(files["system.sh"]) + $"\ndeclare -A lines=({string.Join(' ', lines.Select(line => $"[{line.Key}]={line.Value}"))})\n" + Text("versions.sh");
         return new Dictionary<string, byte[]>(files) { ["bootstrap-wsl.sh"] = Encoding.UTF8.GetBytes(script), ["system.sh"] = Encoding.UTF8.GetBytes(system) };
@@ -261,6 +286,7 @@ public sealed partial class Engine
 internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note)
 {
     private bool IsWhole => Note.Kind == "setup";
+    private bool IsChange => Note.Kind == "tool";
     private string What => IsWhole ? "--access=" + this["level"] : "--tools=" + this["tools"];
 
     protected override IReadOnlyList<Step> Make() =>
@@ -270,7 +296,15 @@ internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note
             Same(Old);
             // One from before may still work, because Linux doesn't end with this app.
             await Quiet().ConfigureAwait(false);
-            if (this["versions"].Length > 0) await Engine.Ask(Old.Id, "root", Engine.Script("hold.sh"), this["versions"].Split(','), stop).ConfigureAwait(false);
+            if (IsChange && this["asked"].Length == 0)
+            {
+                // Node.js can take its Corepack along when it goes, and pnpm with that. So what stands on it is looked at afterwards.
+                string held = await Engine.Ask(Old.Id, "root", "cat /etc/wsl-manager-versions 2>/dev/null || true", [], stop).ConfigureAwait(false);
+                Learn("before", held.Split('\n').FirstOrDefault(line => line.StartsWith(this["tools"] + "=", StringComparison.Ordinal))?.Trim() ?? this["tools"] + "=");
+                if (this["tools"] == "node") Learn("with", string.Join(',', await There(Versions.AtNpm.Keys, stop).ConfigureAwait(false)));
+                Learn("asked", "1");
+            }
+            if (this["versions"].Length > 0) await Hold(this["versions"].Split(','), stop).ConfigureAwait(false);
             var asked = stop.Register(() => _ = Quiet());
             try
             {
@@ -286,6 +320,7 @@ internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note
                     last = said.Amount;
                     Report("install", before * 100 + said.Amount, all * 100);
                 }, CancellationToken.None).ConfigureAwait(false);
+                if (this["with"].Length > 0) await Engine.Tool(Old.Id, ["--tools=" + this["with"]], _ => { }, CancellationToken.None).ConfigureAwait(false);
             }
             finally { await asked.DisposeAsync().ConfigureAwait(false); }
             stop.ThrowIfCancellationRequested();
@@ -297,12 +332,23 @@ internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note
             if (IsWhole) Learn("again", (await Engine.Ask(Old.Id, "root", "[ -d /run/systemd/system ] || echo again", [], stop).ConfigureAwait(false)).Trim());
             else
             {
-                await Engine.Tool(Old.Id, [What, "--verify"], _ => { }, stop).ConfigureAwait(false);
+                await Engine.Tool(Old.Id, [this["with"].Length > 0 ? $"{What},{this["with"]}" : What, "--verify"], _ => { }, stop).ConfigureAwait(false);
                 await Chosen(stop).ConfigureAwait(false);
+                // The line was needed to bring this version. Without it the next update goes on to the newest.
+                if (IsChange && this["held"].Length == 0) await Hold([this["tools"] + "="], stop).ConfigureAwait(false);
             }
             Learn("tried", "1");
         }, _ => Task.FromResult(this["tried"] == "1"))
     ];
+
+    private Task Hold(IReadOnlyList<string> lines, CancellationToken stop) => Engine.Ask(Old.Id, "root", Engine.Script("hold.sh"), lines, stop);
+
+    private async Task<IReadOnlyList<string>> There(IEnumerable<string> tools, CancellationToken stop)
+    {
+        List<string> there = [];
+        await Engine.Tool(Old.Id, ["--have=" + string.Join(',', tools)], said => { if (said.State == "there") there.Add(said.Step); }, stop).ConfigureAwait(false);
+        return there;
+    }
 
     /// <summary>A tool that works can still be another version than the one that the person chose.</summary>
     private async Task Chosen(CancellationToken stop)
@@ -327,6 +373,16 @@ internal sealed class AddTools(Engine engine, Note note) : LinuxJob(engine, note
         catch (Exception error) when (error is Problem or OperationCanceledException) { }
     }
 
-    /// <summary>What was added stays. It is complete in itself, and a person can go on with it.</summary>
-    protected override Task Undo(CancellationToken stop) => Task.CompletedTask;
+    /// <summary>What was added stays. It is complete in itself, and a person can go on with it. Only a version that didn't come is no longer wanted, or the next update would bring it after all.</summary>
+    protected override async Task Undo(CancellationToken stop)
+    {
+        if (!IsChange || this["before"].Length == 0 || ById("id") is null) return;
+        try { await Chosen(stop).ConfigureAwait(false); }
+        catch (Problem)
+        {
+            try { await Hold([this["before"]], stop).ConfigureAwait(false); }
+            // A Linux that doesn't start can't be told. Whoever repairs it needs this job out of the way.
+            catch (Problem problem) when (problem.Code is Problem.LinuxFailed or Problem.NoAnswer or Problem.DiskMissing) { }
+        }
+    }
 }

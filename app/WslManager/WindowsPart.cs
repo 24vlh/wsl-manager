@@ -18,6 +18,9 @@ internal sealed class WindowsPanel : AskedPanel
         lines.Add(Words.Section(Lang.Say("windows.ends")));
         lines.Add(Words.Small(Lang.Say(busy.Length > 0 ? "windows.ends.why" : "windows.ends.none")));
         lines.AddRange(busy.Select(Line));
+        lines.Add(Words.Section(Lang.Say("windows.more")));
+        lines.Add(new LineButton(new Command(Lang.Say("releases.open"), () => window.ShowReleases(this, part), "download"), Lang.Say("releases.open.why")));
+        lines.Add(new LineButton(new Command(Lang.Say("needs.open"), () => window.ShowNeeds(this), "checklist"), Lang.Say("needs.open.why")));
         lines.Add(new LineButton(new Command(Lang.Say("windows.repair"), () => window.ShowRepair(this), "maintenance"), Lang.Say("windows.repair.why")));
         Body = new Stack([.. lines]);
         var off = new Command(Lang.Say(busy.Length > 0 ? "windows.off.close" : "windows.off"), () => { window.ClosePanel(); return manager.ShutDown(part.Ends); }, "stop") { IsDanger = busy.Length > 0 };
@@ -78,11 +81,33 @@ internal sealed class RepairPanel : AskedPanel
 
     public void Fill(MainWindow window, IManager manager, IReadOnlyList<Ending> ends)
     {
-        var busy = ends.Where(ending => !ending.Use.IsFree).ToArray();
-        var repair = new Command(Lang.Say(busy.Length > 0 ? "wslrepair.go.close" : "wslrepair.go"), () => window.Follow(manager.RepairWindows(ends)), "maintenance") { IsDanger = busy.Length > 0 };
+        bool closes = ends.Any(ending => !ending.Use.IsFree);
+        var repair = new Command(Lang.Say(closes ? "wslrepair.go.close" : "wslrepair.go"), () => window.Follow(manager.RepairWindows(ends)), "maintenance") { IsDanger = closes };
         Body = new Stack([WindowsPanel.Occupied(window, repair), Words.Body(Lang.Say("wslrepair.lead")), new PanelLine("check", Lang.Say("wslrepair.stays"), Lang.Say("wslrepair.stays.why")), new PanelLine("shield", Lang.Say("wslrepair.asks"), Lang.Say("wslrepair.asks.why")),
-            Words.Section(Lang.Say("wslrepair.ends")), Words.Small(Lang.Say(busy.Length > 0 ? "windows.ends.why" : "wslrepair.ends.none")), .. busy.Select(WindowsPanel.Line)]);
-        SetButtons(repair.Button(busy.Length > 0 ? Look.Danger : Look.Main));
+            .. Closes(ends)]);
+        SetButtons(repair.Button(closes ? Look.Danger : Look.Main));
+    }
+
+    /// <summary>What closes with WSL, each Linux with its programs.</summary>
+    public static IEnumerable<UIElement> Closes(IReadOnlyList<Ending> ends)
+    {
+        var busy = ends.Where(ending => !ending.Use.IsFree).ToArray();
+        return [Words.Section(Lang.Say("wslrepair.ends")), Words.Small(Lang.Say(busy.Length > 0 ? "windows.ends.why" : "wslrepair.ends.none")), .. busy.Select(WindowsPanel.Line)];
+    }
+}
+
+/// <summary>Linux runs on the substitute network of WSL. Windows starts its own service for that network again, and it says beforehand that this does not always help.</summary>
+internal sealed class NetworkPanel : AskedPanel
+{
+    public NetworkPanel() => (Title, Detail) = (Lang.Say("wslnet.title"), Lang.Say("windows.title"));
+
+    public void Fill(MainWindow window, IManager manager, IReadOnlyList<Ending> ends)
+    {
+        bool closes = ends.Any(ending => !ending.Use.IsFree);
+        var repair = new Command(Lang.Say(closes ? "wslrepair.go.close" : "wslnet.go"), () => window.Follow(manager.RenewNetwork(ends)), "maintenance") { IsDanger = closes };
+        Body = new Stack([WindowsPanel.Occupied(window, repair), Words.Body(Lang.Say("wslnet.lead")), new PanelLine("check", Lang.Say("wslrepair.stays"), Lang.Say("wslnet.stays.why")), new PanelLine("shield", Lang.Say("wslrepair.asks"), Lang.Say("wslnet.asks.why")),
+            new PanelLine("wired", Lang.Say("wslnet.others"), Lang.Say("wslnet.others.why")), new PanelLine("information", Lang.Say("wslnet.perhaps"), Lang.Say("wslnet.perhaps.why")), .. RepairPanel.Closes(ends)]);
+        SetButtons(repair.Button(closes ? Look.Danger : Look.Main));
     }
 }
 
@@ -133,7 +158,7 @@ internal sealed class AddPanel : AskedPanel
             // What a copy or a restore will do stands in a box of its own, and its place and its button belong to it.
             var box = new PanelLine("restore", Lang.Say(one.IsDisk ? "add.copy.title" : "add.backup.title"), one.Account.Length > 0 ? Lang.Say("add.account.why", one.Account) : Lang.Say(one.IsDisk ? "add.copy.why" : "add.backup.why", Lang.Size(one.Bytes))) { IsBoxed = true };
             // It may be in use there, so it is only read. The engine refuses the other way too.
-            return one.IsDisk && one.Account.Length == 0
+            return !one.IsOnlyCopied
                 ? new Stack(States.Trust(one), Words.Body(Lang.Say("add.here.why")), new Cluster(here.Button(first)), box, form, new Cluster(copy.Button(Look.Usual)))
                 : new Stack(States.Trust(one), box, form, new Cluster(copy.Button(first)));
         }

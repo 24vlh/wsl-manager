@@ -73,7 +73,7 @@ public sealed partial class Engine
 {
     /// <summary>This application made neither this file nor a description for it. Its programs come from somebody else, and in Linux they reach the files of the person in Windows.</summary>
     public static bool IsForeign(string file) => file.EndsWith(DiskEnding, StringComparison.OrdinalIgnoreCase)
-        ? Description.Read(Path.Combine(Path.GetDirectoryName(file)!, Description.BesideDisk)) is not { Job.Length: > 0 }
+        ? Description.OfDisk(file) is not { Job.Length: > 0 }
         : Description.Read(Description.BesideBackup(file)) is not { Job.Length: > 0 };
 
     /// <summary>

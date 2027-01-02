@@ -49,6 +49,11 @@ internal sealed class Boxes(string home, bool isOnline = false) : IWsl
     public bool HasPlatform => true;
     public Task Update(CancellationToken stop) => Task.CompletedTask;
     public Task<Repaired> Repair(CancellationToken stop) => Task.FromResult(Repaired.Whole);
+    public Task RenewNetwork(CancellationToken stop) => Task.CompletedTask;
+    public WslPackage? Look(string file) => null;
+    public Task<Repaired> Install(string file, CancellationToken stop) => Task.FromResult(Repaired.Whole);
+    public bool IsPlatformOn => true;
+    public Task TurnOn(CancellationToken stop) => Task.CompletedTask;
     public Task SkipFirstQuestions(Guid id, CancellationToken stop) => Task.CompletedTask;
 
     /// <summary>In a box there are 65,536 numbers for logins, and no file system for the layers of images. So the first login of a new one gets a range that is there.</summary>

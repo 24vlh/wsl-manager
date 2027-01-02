@@ -573,6 +573,59 @@ internal abstract class LinuxJob(Engine engine, Note note) : Job(engine, note)
         }, _ => Task.FromResult(IsOurs(file) && Description.Read(Description.BesideBackup(file))?.Sha256 == this["file.sha"]), () => IsOver() || IsOurs(file), CanStop: false);
     }
 
+    /// <summary>The disk itself as the backup, read again from the other drive. It is as large as the disk, and other programs can open it.</summary>
+    protected IEnumerable<Step> SaveDisk()
+    {
+        string file = this["file"], half = Half(file);
+        bool IsSaved() => long.TryParse(this["file.bytes"], out long bytes) && Size(file) == bytes;
+
+        yield return new Step("save", async stop =>
+        {
+            NeedDrive(BackupFolder);
+            var source = await Own(SameDisk(Old), stop).ConfigureAwait(false);
+            Learn("file.bytes", "");
+            ClearSaved();
+            var (sha, bytes) = await Files.Copy(source, half, (done, whole) => Report("save", done, whole), stop).ConfigureAwait(false);
+            LetGo();
+            Learn("file.sha", sha);
+            Learn("file.bytes", bytes.ToString());
+        }, _ => Task.FromResult(IsSaved()), IsSaved);
+
+        yield return StartsAgain();
+
+        yield return new Step("read", async stop =>
+        {
+            NeedDrive(BackupFolder);
+            string path = File.Exists(file) ? file : half;
+            long whole = new FileInfo(path).Length;
+            using var counted = Read(path, bytes => Report("read", bytes, whole));
+            await counted.Rest(stop).ConfigureAwait(false);
+            if (counted.Hash() != this["file.sha"]) throw new Problem(Problem.BackupDamaged, "", ("file", file));
+            Learn("read", this["file.sha"]);
+        }, _ => Task.FromResult(this["read"].Length > 0 && this["read"] == this["file.sha"]), IsSaved);
+
+        yield return new Step("name", async stop =>
+        {
+            var version = await Wsl.Version(stop).ConfigureAwait(false);
+            var now = Same(Old);
+            Engine.KeepPlace(Path.GetDirectoryName(file)!);
+            Put(Description.BesideBackup(file), new Description(Old.Name, "", now.System, now.Release, Note.Begun, Note.Id, this["remark"], version?.ToString() ?? "",
+                long.Parse(this["file.bytes"]), this["file.sha"], Without: Engine.OtherDisks(Old.Id) is { Count: > 0 } others ? [.. others.Select(disk => disk.Folder)] : null).Bytes8());
+            if (File.Exists(half)) Name(half, file);
+        }, _ => Task.FromResult(IsOurs(file) && Description.Read(Description.BesideBackup(file))?.Sha256 == this["file.sha"]), () => IsOurs(file), CanStop: false);
+    }
+
+    /// <summary>Who may open the new folder is as in the old one, before anything lies in it.</summary>
+    protected Step Rights(Func<string> from, string folder) => new("rights", _ =>
+    {
+        if (this["reserved"] != "1") Reserve("", folder);
+        NeedDrive(folder);
+        Files.GiveRights(from(), folder);
+        // Under a name of its own: what the person asked for comes before what the job found out.
+        Learn("rights.given", "1");
+        return Task.CompletedTask;
+    }, _ => Task.FromResult(this["rights.given"] == "1"));
+
     protected void RoomToSave(Linux now) => Files.Need(BackupFolder, new FileInfo(now.Disk).Length);
 
     protected async Task StartAgain(CancellationToken stop)
@@ -732,7 +785,7 @@ internal sealed class Install(Engine engine, Note note) : LinuxJob(engine, note)
 
 internal sealed class Backup(Engine engine, Note note) : LinuxJob(engine, note)
 {
-    protected override IReadOnlyList<Step> Make() => [Pause(now => RoomToSave(now)), .. Save(() => Old, true)];
+    protected override IReadOnlyList<Step> Make() => [Pause(now => RoomToSave(now)), .. this["as"] == "disk" ? SaveDisk() : Save(() => Old, true)];
     // A half file is worth nothing, and the person goes on working.
     protected override async Task Settle()
     {
@@ -778,9 +831,13 @@ internal abstract class FromBackup(Engine engine, Note note) : LinuxJob(engine, 
             await files.Check(stop).ConfigureAwait(false);
             Learn("whole", "1");
         }, () => this["whole"] == "1");
+        foreach (var step in AfterCreate) yield return step;
         yield return Login(() => About.User.Length > 0 ? About.User : FirstLogin);
         yield return Try("try", () => this["login"]);
     }
+
+    /// <summary>What needs the new Linux as it came from the backup, before it starts for the first time.</summary>
+    protected virtual Step[] AfterCreate => [];
 }
 
 internal sealed class Restore(Engine engine, Note note) : FromBackup(engine, note)
@@ -883,6 +940,7 @@ internal sealed class Move(Engine engine, Note note) : LinuxJob(engine, note)
         return
         [
             Pause(now => { if (copies) Files.Need(to, new FileInfo(now.Disk).Length); }),
+            .. this["rights"].Length > 0 ? (Step[])[Rights(() => from, to)] : [],
             .. copies ? (Step[])[CopyDisk(to, stop => Own(SameDisk(Old), stop), () => null, keeps: true), ReadCopy(to)] : [],
             Switch(async () =>
             {
@@ -926,6 +984,7 @@ internal sealed class Copy(Engine engine, Note note) : LinuxJob(engine, note)
         return
         [
             Pause(now => Files.Need(folder, new FileInfo(now.Disk).Length)),
+            .. this["rights"].Length > 0 ? (Step[])[Rights(() => Same(Old).Folder, folder)] : [],
             CopyDisk(folder, stop => Own(SameDisk(Old), stop), () =>
             {
                 var now = Same(Old);

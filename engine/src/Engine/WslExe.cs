@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using System.Runtime.InteropServices.ComTypes;
 using System.Runtime.Versioning;
 using System.Text;
@@ -86,29 +87,84 @@ public sealed partial class WslExe : IWsl
     /// </summary>
     public async Task<Repaired> Repair(CancellationToken stop)
     {
+        return Installed() is { } code ? await RunInstaller(Repairs(code)).ConfigureAwait(false) : Repaired.Nothing;
+    }
+
+    /// <summary>The installer that put WSL in, by the number that WSL itself writes down.</summary>
+    private static Guid? Installed()
+    {
         using var all = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using var package = all.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Lxss\MSI");
-        if (!Guid.TryParse(package?.GetValue("ProductCode") as string, out var code)) return Repaired.Nothing;
-        // The window of Windows Installer shows how far it is. A program that is not an administrator gets the question of Windows first.
-        var how = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "msiexec.exe"), Repairs(code)) { UseShellExecute = true, Verb = "runas" };
-        Process installer;
-        try { installer = Process.Start(how) ?? throw new Problem(Problem.WindowsFailed, "", ("code", "msiexec")); }
+        return Guid.TryParse(package?.GetValue("ProductCode") as string, out var code) ? code : null;
+    }
+
+    public WslPackage? Look(string file) => Package.VersionOfWsl(file) is { } version ? new WslPackage(file, version) : null;
+
+    public async Task<Repaired> Install(string file, CancellationToken stop)
+    {
+        // As long as it is open here nobody can put another file in its place after it was looked at.
+        using var kept = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (Look(file) is null) throw new Problem(Problem.NotInstaller, "", ("file", file));
+        // Windows does nothing at all with an installer that is there already, unless somebody asks for it in these words.
+        string again = Guid.TryParse(Package.Says(file)?.GetValueOrDefault("ProductCode"), out var code) && code == Installed() ? " REINSTALL=ALL REINSTALLMODE=va" : "";
+        var done = await RunInstaller($"/i \"{file}\"{again} /passive /norestart").ConfigureAwait(false);
+        return done == Repaired.Nothing ? throw new Problem(Problem.WindowsFailed, "", ("code", "msiexec")) : done;
+    }
+
+    /// <summary>A program of Windows with the rights of an administrator. Windows asks the person first. It can't be stopped half way, so this waits for its end.</summary>
+    private async Task<int> RunAsAdministrator(string program, string arguments, bool isHidden)
+    {
+        var how = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), program), arguments) { UseShellExecute = true, Verb = "runas", WindowStyle = isHidden ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Normal };
+        Process running;
+        try { running = Process.Start(how) ?? throw new Problem(Problem.WindowsFailed, "", ("code", program)); }
         catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == Cancelled) { throw new Problem(Problem.PermissionDeclined, error.Message); }
-        using (installer)
+        using (running)
         {
-            // It can't be stopped half way, so this waits for its end.
-            await installer.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            Log?.Invoke($"msiexec {Repairs(code)}, exit {installer.ExitCode}");
-            return installer.ExitCode switch
-            {
-                0 => Repaired.Whole,
-                1641 or 3010 => Repaired.AfterRestart,
-                1602 => throw new Problem(Problem.PermissionDeclined, new System.ComponentModel.Win32Exception(1602).Message),
-                // The package is not known any more, or its copy is gone.
-                1605 or 1612 or 1619 or 1620 => Repaired.Nothing,
-                var other => throw new Problem(Problem.WindowsFailed, new System.ComponentModel.Win32Exception(other).Message, ("code", "msiexec " + other.ToString(CultureInfo.InvariantCulture)))
-            };
+            await running.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            Log?.Invoke($"{program} {arguments}, exit {running.ExitCode}");
+            return running.ExitCode;
         }
+    }
+
+    /// <summary>The window of Windows Installer shows how far it is.</summary>
+    private async Task<Repaired> RunInstaller(string arguments) => await RunAsAdministrator("msiexec.exe", arguments, false).ConfigureAwait(false) switch
+    {
+        0 => Repaired.Whole,
+        1641 or 3010 => Repaired.AfterRestart,
+        1602 => throw new Problem(Problem.PermissionDeclined, new System.ComponentModel.Win32Exception(1602).Message),
+        // The package is not known any more, or its copy is gone.
+        1605 or 1612 or 1619 or 1620 => Repaired.Nothing,
+        var other => throw new Problem(Problem.WindowsFailed, new System.ComponentModel.Win32Exception(other).Message, ("code", "msiexec " + other.ToString(CultureInfo.InvariantCulture)))
+    };
+
+    /// <summary>The hypervisor of Windows says itself that this Windows may make machines with it. In a guest without that right, or with another hypervisor, WSL 2 can't run.</summary>
+    public bool IsPlatformOn
+    {
+        get
+        {
+            if (!X86Base.IsSupported) return HasPlatform; // Windows on ARM has no setting for it.
+            if ((X86Base.CpuId(1, 0).Ecx >> 31 & 1) == 0) return false;
+            var (_, one, two, three) = X86Base.CpuId(0x40000000, 0);
+            return (one, two, three) == (0x7263694D, 0x666F736F, 0x76482074) && (X86Base.CpuId(0x40000003, 0).Ebx & 1) == 1;
+        }
+    }
+
+    /// <summary>One question for both. bcdedit comes first, because DISM ends with 3010 when all went well.</summary>
+    public async Task TurnOn(CancellationToken stop)
+    {
+        string folder = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        int exit = await RunAsAdministrator("cmd.exe", $"/d /c \"\"{folder}\\bcdedit.exe\" /set hypervisorlaunchtype auto && \"{folder}\\dism.exe\" /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart /quiet\"", true).ConfigureAwait(false);
+        if (exit is not (0 or 3010)) throw new Problem(Problem.WindowsFailed, "", ("code", "DISM " + exit.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// "net stop" would leave off what hangs on this service and has to stop with it. Restart-Service starts that again too.
+    /// Another PowerShell can have put its own folders first in the environment, and with those this one doesn't find the command.
+    /// </summary>
+    public async Task RenewNetwork(CancellationToken stop)
+    {
+        int exit = await RunAsAdministrator(@"WindowsPowerShell\v1.0\powershell.exe", "-NoProfile -NonInteractive -Command \"$env:PSModulePath = $PSHOME + '\\Modules'; Restart-Service -Name hns -Force -ErrorAction Stop\"", true).ConfigureAwait(false);
+        if (exit != 0) throw new Problem(Problem.WindowsFailed, "", ("code", "hns " + exit.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>
@@ -270,9 +326,27 @@ public sealed partial class WslExe : IWsl
 
     public async Task Give(Guid id, IReadOnlyList<string> command, Stream bytes, CancellationToken stop)
     {
-        var said = await Run(["--distribution-id", id.ToString("B"), "--cd", "/", "--exec", .. command], stop, input: bytes).ConfigureAwait(false);
+        // wsl.exe can lose why a command ended before it had read everything. So the command also leaves it in Linux, under this name.
+        string name = "wsl-manager-" + Guid.NewGuid().ToString("N");
+        var said = await Run(["--distribution-id", id.ToString("B"), "--cd", "/", "--exec", "/bin/sh", "-c", Engine.Text("give.sh"), name, .. command], stop, input: bytes).ConfigureAwait(false);
         if (said.Problem.Length > 0 || said.Code == -1) Good(said);
-        if (said.Code != 0) throw new Problem(Problem.LinuxFailed, (said.Wrong + "\n" + said.Out).Trim(), ("exit", said.Code.ToString()));
+        if (said.Code == 0) return;
+        var (exit, words) = await Given(id, name, stop).ConfigureAwait(false) ?? (said.Code.ToString(CultureInfo.InvariantCulture), (said.Wrong + "\n" + said.Out).Trim());
+        throw new Problem(Problem.LinuxFailed, words, ("exit", exit));
+    }
+
+    /// <summary>Why the command of <see cref="Give"/> ended, in its own words. Null when Linux doesn't say it any more. Then what came through has to do.</summary>
+    private async Task<(string Exit, string Words)?> Given(Guid id, string name, CancellationToken stop)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            string[] said = (await Say(id, "", Engine.Text("given.sh"), [name], limit.Token).ConfigureAwait(false)).Split('\n', 2);
+            return said is [['e', 'x', 'i', 't', ' ', .. var exit], var words] ? (exit.Trim(), words.Trim()) : null;
+        }
+        catch (Problem) { return null; }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return null; }
     }
 
     public async Task<bool> Type(Guid id, string user, IReadOnlyList<string> command, CancellationToken stop)

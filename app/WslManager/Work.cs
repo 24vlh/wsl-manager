@@ -18,23 +18,29 @@ internal static class Work
         ["backup"] = [("save", ["stop", "save", "start"]), ("read", ["read", "name"])],
         ["go-back"] = [("check", ["look", "check"]), ("create", ["stop", "create", "login", "try"]), ("switch", ["switch", "default", "plan"]), ("save", ["save", "read", "name"]), ("tidy", ["old-look", "old-remove"])],
         ["use-disk"] = [("look", ["look"]), ("switch", ["switch"])],
-        ["move"] = [("copy", ["stop", "copy", "read"]), ("switch", ["switch"]), ("tidy", ["remove"])],
-        ["copy"] = [("copy", ["stop", "copy", "start", "read"]), ("add", ["add", "login"]), ("try", ["try"])],
+        ["move"] = [("copy", ["stop", "rights", "copy", "read"]), ("switch", ["switch"]), ("tidy", ["remove"])],
+        ["copy"] = [("copy", ["stop", "rights", "copy", "start", "read"]), ("add", ["add", "login"]), ("try", ["try"])],
         ["restore"] = [("wsl", ["wsl"]), ("create", ["look", "create", "login"]), ("try", ["try"])],
         ["shrink"] = [("clean", ["look", "clean"]), ("shrink", ["stop", "shrink", "start"])],
         ["remove"] = [("remove", ["look", "remove", "plan"])],
         ["take-off"] = [("remove", ["aside", "remove", "plan"])],
         ["take-out"] = [("copy", ["take", "name"])],
         ["check-backup"] = [("read", ["read"])],
+        ["try-backup"] = [("create", ["wsl", "look", "create"]), ("compare", ["compare", "login", "try"]), ("remove", ["remove"])],
+        ["rename"] = [("switch", ["stop", "switch", "backups"])],
         ["copy-backup"] = [("copy", ["copy"]), ("read", ["read", "name"])],
         ["add-disk"] = [("wsl", ["wsl"]), ("add", ["add", "login"]), ("try", ["try"])],
         ["bring-disk"] = [("wsl", ["wsl"]), ("copy", ["look", "copy", "read"]), ("add", ["add", "login"]), ("try", ["try"])],
         ["tools"] = [("install", ["install"]), ("try", ["try"])],
+        ["tool"] = [("install", ["install"]), ("try", ["try"])],
         ["update"] = [("load", ["load"]), ("install", ["install"]), ("try", ["try"])],
         ["repair"] = [("end", ["end"]), ("try", ["try"])],
         ["convert"] = [("convert", ["convert"]), ("try", ["try"])],
         ["wsl-update"] = [("install", ["install"]), ("try", ["try"])],
+        ["wsl-install"] = [("download", ["download"]), ("install", ["install"]), ("try", ["try"])],
+        ["wsl-save"] = [("download", ["download"]), ("save", ["save"])],
         ["wsl-repair"] = [("install", ["install"]), ("try", ["try"])],
+        ["wsl-network"] = [("renew", ["renew"]), ("try", ["try"])],
         ["setup"] = [("install", ["install"]), ("try", ["try"])],
         ["android"] = [("install", ["install"]), ("try", ["try"])],
         ["browser-tests"] = [("install", ["install"]), ("try", ["try"])],
@@ -48,7 +54,7 @@ internal static class Work
         string Say(string what) => Lang.Say($"work.{now.Kind}.{what}", now.Name, States.Drive(work.Folder), work.User);
         if (job.IsActive || job.State == ShownState.Waiting) return Say("title");
         // The result below says it in full.
-        if (job.State == ShownState.Done) return now.Kind is "wsl-update" or "wsl-repair" ? Lang.Say("windows.title") : now.Name;
+        if (job.State == ShownState.Done) return now.Kind is "wsl-update" or "wsl-repair" or "wsl-install" or "wsl-network" ? Lang.Say("windows.title") : now.Name;
         return Say(Late(now, "not"));
     }
 
@@ -134,6 +140,7 @@ internal static class Work
         string Fact(string name) => end.Result?.GetValueOrDefault(name) ?? "";
         if (int.TryParse(Fact("renamed"), out int renamed) && renamed > 0) yield return Lang.Count("work.renamed", renamed);
         if (int.TryParse(Fact("skipped"), out int skipped) && skipped > 0) yield return Lang.Count(Fact("into").Length > 0 || end.Kind == "rebuild" ? "work.skipped.linux" : "work.skipped", skipped);
+        if (int.TryParse(Fact("same"), out int same)) yield return Lang.Count("work.same", same);
         if (Fact("again").Length > 0) yield return Lang.Say("work.again", end.Name);
         if (Fact("restart").Length > 0) yield return Lang.Say("work.restart");
         if (Fact("left") is { Length: > 0 } left) yield return Lang.Say("work.left", left, end.Name);

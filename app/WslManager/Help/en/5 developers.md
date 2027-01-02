@@ -4,7 +4,7 @@ Only for people who write programs. In the menu of a Linux choose **Developer to
 
 ## Add tools
 
-**More tools…** lists what is there, with its version, and what you can add: Git, Node.js with pnpm, Python, Podman, TypeScript, Nest, Angular, PowerShell, GitHub CLI, Codex and Claude. Tick what you want. What a tool needs comes along. The same page updates them.
+**More tools…** lists what is there, with its version, and what you can add: Git, Node.js with pnpm, Python, Podman, TypeScript, Nest, Angular, PowerShell, GitHub CLI, Codex and Claude. Tick what you want. What a tool needs comes along. The same page updates them, and **Other version…** beside a tool gives you a newer or an older one.
 
 **Complete setup…** does it for a whole kind of work at once. **Only check** says what is missing and changes nothing.
 

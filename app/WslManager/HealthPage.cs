@@ -154,6 +154,7 @@ internal sealed class HealthPage
                 ? Go("health.do.room", () => window.ShowRoom(largest), "freeSpace") : null;
             case "starts" when wrong.ProblemCode == Problem.ReadOnly: return Go("health.do.restart", window.ShowWindows, "shutDown");
             case "starts": return named is { NeedsYou: true } ? window.Act(named.Id) : null;
+            case "network": return Go("health.do.network", window.ShowNetwork, "maintenance");
             case "login": return named is { NeedsYou: false } ? Go("health.do.login", () => window.ShowAccess(named), "signIn") : null;
             default: return Go("health.do.restart", window.ShowWindows, "shutDown");
         }

@@ -12,6 +12,6 @@
     <ProjectReference Include="../src/Engine/Engine.csproj"/>
     <EmbeddedResource Include="disks/*.gz" LogicalName="%(Filename)%(Extension)"/>
     <!-- The part of the window that knows no window. -->
-    <Compile Include="../../app/WslManager/IManager.cs;../../app/WslManager/Manager.cs;../../app/WslManager/ForDevelopers.cs;../../app/WslManager/Desk.cs" LinkBase="App"/>
+    <Compile Include="../../app/WslManager/IManager.cs;../../app/WslManager/Manager.cs;../../app/WslManager/ManagerForSettings.cs;../../app/WslManager/ForSettings.cs;../../app/WslManager/ForDevelopers.cs;../../app/WslManager/Desk.cs" LinkBase="App"/>
   </ItemGroup>
 </Project>

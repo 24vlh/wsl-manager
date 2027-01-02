@@ -46,8 +46,10 @@ public sealed record BackupPlan(string Folder, DayOfWeek? Day, int Keep, DateTim
 public sealed record Room(long Disk, long Empty, long Packages);
 
 /// <summary>A disk or a backup on the drives of this PC that no Linux of the list has. Problem is the code why it can't be used. IsForeign is one that this app didn't make. Account is the other account of this PC that the disk belongs to.</summary>
-public sealed record FoundLinux(string File, string Name, string System, DateTime Made, long Bytes, bool IsDisk, string Problem = "", bool IsForeign = false, Proof Proof = Proof.Own, string Account = "")
+public sealed record FoundLinux(string File, string Name, string System, DateTime Made, long Bytes, bool IsDisk, string Problem = "", bool IsForeign = false, Proof Proof = Proof.Own, string Account = "", bool IsKept = false)
 {
+    /// <summary>It can't be used where it lies.</summary>
+    public bool IsOnlyCopied => !IsDisk || Account.Length > 0 || IsKept;
     /// <summary>As for <see cref="Saved.NeedsYes"/>.</summary>
     public bool NeedsYes => IsForeign || Proof == Proof.None && !IsDisk;
 }
@@ -64,6 +66,8 @@ public sealed record Tool(string Id, string Name, long Bytes, bool IsThere = fal
 {
     /// <summary>The version that the person chose. Empty for a tool that has only one.</summary>
     public string Chosen { get; init; } = "";
+    /// <summary>The version of one that is there.</summary>
+    public string Version { get; init; } = "";
 }
 
 /// <summary>Work that installs a system and knows which version it is.</summary>
@@ -228,7 +232,7 @@ public partial interface IManager
     Task SetNewFolder(string? folder);
     /// <summary>To the folder of its automatic backups, or else to the one for all backups.</summary>
     /// <param name="remark">The note of the person.</param>
-    IWork Backup(Target linux, LinuxUse seen, string remark = "");
+    IWork Backup(Target linux, LinuxUse seen, string remark = "", bool asDisk = false);
     /// <summary>The folder for backups that have none of their own. The ones that are made stay where they are.</summary>
     Task SetBackupFolder(string folder);
     /// <summary>The person does not want to be asked about the backups of this Linux again.</summary>
@@ -240,8 +244,8 @@ public partial interface IManager
     /// <summary>Looks on all drives once more for a disk that is missing, because it can have come to one that was searched before. It gives the row as it is from now on.</summary>
     LinuxRow Seek(LinuxRow row);
     IWork UseDisk(Target linux, FoundDisk disk);
-    IWork Move(Target linux, string folder, LinuxUse seen);
-    IWork Copy(Target linux, string name, string folder, LinuxUse seen);
+    IWork Move(Target linux, string folder, LinuxUse seen, bool keepsRights = false);
+    IWork Copy(Target linux, string name, string folder, LinuxUse seen, bool keepsRights = false);
     IWork Beside(Saved backup, string name, string folder);
     /// <summary>What the login of a Linux has in its home folder and in its Podman volumes.</summary>
     Task<LinuxData> DataOf(Target linux, CancellationToken stop);
@@ -286,6 +290,8 @@ public partial interface IManager
     Task ShutDown(IReadOnlyList<Ending> seen);
     /// <summary>Windows puts its part for Linux back as it was installed, in the version that it has. Every Linux keeps its files.</summary>
     IWork RepairWindows(IReadOnlyList<Ending> seen);
+    /// <summary>Windows starts its service for the network of WSL again, when Linux runs on the substitute. Every Linux keeps its files.</summary>
+    IWork RenewNetwork(IReadOnlyList<Ending> seen);
     IWork UpdateWindows(IReadOnlyList<Ending> seen);
     Task RestartPc();
 

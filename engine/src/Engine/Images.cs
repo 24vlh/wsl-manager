@@ -79,20 +79,26 @@ public sealed partial class Images
         {
             var (address, sha) = await Patiently(job, () => Find(system, version, stop), stop).ConfigureAwait(false);
             learn("release", Path.GetFileName(address));
-            string path = Path.Combine(Folder, sha + ".wsl");
-            using var mine = await Alone(job, path, stop).ConfigureAwait(false);
-            if (File.Exists(path) && await IsRight(path, sha, stop).ConfigureAwait(false)) return path;
-            try { await Patiently(job, async () => { await Load(address, path, progress, stop).ConfigureAwait(false); return true; }, stop).ConfigureAwait(false); }
+            try { return await Get(job, address, sha, ".wsl", progress, stop).ConfigureAwait(false); }
             // The publisher has replaced the file since the list was read.
-            catch (Problem problem) when (turn == 1 && problem.Code == Problem.ServerRefused && problem.Facts["status"] is "404" or "410") { continue; }
-            if (await IsRight(path + Files.Unfinished, sha, stop).ConfigureAwait(false))
-            {
-                engine.Files.Finish(path);
-                return path;
-            }
-            engine.Files.Delete(path + Files.Unfinished);
-            if (turn == 2) throw new Problem(Problem.ImageDamaged, "", ("address", address));
+            catch (Problem problem) when (turn == 1 && (problem.Code == Problem.ImageDamaged || problem.Code == Problem.ServerRefused && problem.Facts["status"] is "404" or "410")) { }
         }
+    }
+
+    /// <summary>The checked file at an address. One that is there already is checked again and used.</summary>
+    internal async Task<string> Get(Job job, string address, string sha, string ending, Action<long, long> progress, CancellationToken stop)
+    {
+        string path = Path.Combine(Folder, sha + ending);
+        using var mine = await Alone(job, path, stop).ConfigureAwait(false);
+        if (File.Exists(path) && await IsRight(path, sha, stop).ConfigureAwait(false)) return path;
+        await Patiently(job, async () => { await Load(address, path, progress, stop).ConfigureAwait(false); return true; }, stop).ConfigureAwait(false);
+        if (await IsRight(path + Files.Unfinished, sha, stop).ConfigureAwait(false))
+        {
+            engine.Files.Finish(path);
+            return path;
+        }
+        engine.Files.Delete(path + Files.Unfinished);
+        throw new Problem(Problem.ImageDamaged, "", ("address", address));
     }
 
     /// <summary>Two installations can need the same file at once, also from two windows or the command line. One loads it, and the other waits and then finds it complete.</summary>

@@ -131,6 +131,7 @@ internal static class Newer
             .. SshChecks.Checks(with => Begin(with)),
             .. Waiting.Checks(with => Begin(with)),
             .. OwnLinux.Checks(with => Begin(with)),
+            .. SettingsChecks.Checks(with => Begin(with)),
             ("before the first Linux every button opens where the person sees it, and the other pages wait", () => BeforeTheFirst(open)),
             ("while the drives are searched for an earlier Linux the first page says so, and then the form or what was found comes", () =>
             {
@@ -344,7 +345,7 @@ internal static class Newer
                 way.Press("Check now").See("WSL works, from its disks to the internet");
                 Check(!way.Says("Network of WSL"), "The usual network has a line.");
                 way.Manager.Ill["network"] = new Problem(Problem.SubstituteNetwork, "", ("name", "Shop"), ("mode", "consomme"));
-                way.Press("Check now").See("so Shop runs on a substitute").Press("Shut WSL down…").Title("The part of Windows that runs Linux");
+                way.Press("Check now").See("so Shop runs on a substitute").Press("Repair the network…").Title("Repair the network of WSL");
             }),
             ("a damaged disk leads to the last backup, and Health says when nothing can be saved in a Linux", () =>
             {

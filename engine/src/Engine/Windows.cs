@@ -31,10 +31,26 @@ public sealed partial class Engine
     /// <summary>Put WSL back as it was installed, with the version that it has. Every Linux on this PC is closed for it, and their files stay as they are.</summary>
     public Job RepairWsl(IReadOnlyList<Ending> seen) => Anew("wsl-repair", [("name", "WSL"), .. Yeses(seen).Select(yes => ("yes " + yes.Key, yes.Value))]);
 
+    /// <summary>Bring the usual network of WSL back when it runs on a substitute. Every Linux on this PC is closed for it, and their files stay as they are.</summary>
+    public Job RenewNetwork(IReadOnlyList<Ending> seen) => Anew("wsl-network", [("name", "WSL"), .. Yeses(seen).Select(yes => ("yes " + yes.Key, yes.Value))]);
+
+    /// <summary>How WSL connects Linux, in its own word. Empty when it is too old to say so. Then nobody knows it, and that is no fault.</summary>
+    internal async Task<string> NetworkOf(Linux linux, CancellationToken stop) =>
+        (await Ask(linux.Id, "root", "if command -v wslinfo >/dev/null 2>&1; then wslinfo --networking-mode 2>/dev/null || true; fi", [], stop, ShortPatience).ConfigureAwait(false)).Trim();
+
+    /// <summary>WSL takes this network when its usual one doesn't start. Somebody can also have chosen it, and then nothing is wrong. Before it had the one name, WSL called it by the other.</summary>
+    internal bool IsSubstitute(string mode)
+    {
+        static bool Is(string mode) => mode.Equals("consomme", StringComparison.OrdinalIgnoreCase) || mode.Equals("virtioproxy", StringComparison.OrdinalIgnoreCase);
+        if (!Is(mode)) return false;
+        try { return !Is(Settings().Network); }
+        catch (Problem problem) when (problem.Code == Problem.SettingsForeign) { return true; }
+    }
+
     /// <summary>A repair or an update that failed has nothing to take back. So the next one takes its place, and nobody has to clear it away first.</summary>
     private Job Anew(string kind, IEnumerable<(string, string)> plan)
     {
-        foreach (var old in Unfinished().OfType<WslUpdate>().Where(old => !IsHeld(old))) old.Replace();
+        foreach (var old in Unfinished().OfType<WslJob>().Where(old => !IsHeld(old))) old.Replace();
         return Add(kind, plan);
     }
 
@@ -116,29 +132,89 @@ public sealed record LinuxRoom(long Disk, long Empty, long Packages);
 /// <summary>A version of this app that its publisher shows.</summary>
 public sealed record AppRelease(string Version, bool IsNewer);
 
+/// <summary>Work on WSL itself. It closes every Linux, and no Linux changes with it.</summary>
+internal abstract class WslJob(Engine engine, Note note) : Job(engine, note)
+{
+    /// <summary>What the person saw running and said yes to.</summary>
+    protected Dictionary<string, string> Yes => Note.Plan.Where(entry => entry.Key.StartsWith("yes ", StringComparison.Ordinal)).ToDictionary(entry => entry.Key[4..], entry => entry.Value);
+
+    /// <summary>A Linux of the person with which WSL can be tried. Null when there is none.</summary>
+    protected Linux? Any() => Wsl.List().Where(linux => Engine.Owner(linux).Length == 0 && linux.State == LinuxState.Ready && File.Exists(linux.Disk)).OrderByDescending(linux => linux.IsDefault).FirstOrDefault();
+
+    internal void Replace()
+    {
+        Note.State = JobState.GivenUp;
+        Save();
+    }
+
+    /// <summary>Windows has the one state or the other, never a half one.</summary>
+    protected override Task Undo(CancellationToken stop) => Task.CompletedTask;
+}
+
+/// <summary>
+/// WSL asks a service of Windows for its network when the first Linux starts. When that fails, it takes a substitute until everything is closed again. Read in the public source of WSL.
+/// The service keeps this network only while it runs, so its new start takes away what was left of the old one. Why it failed nobody knows, and sometimes only a restart of Windows helps.
+/// </summary>
+internal sealed class WslNetwork(Engine engine, Note note) : WslJob(engine, note)
+{
+    protected override IReadOnlyList<Step> Make() =>
+    [
+        new("renew", async stop =>
+        {
+            await Engine.CheckEnds(Yes, this, stop).ConfigureAwait(false);
+            // WSL gives its network back first, so the service starts without it.
+            await Wsl.ShutDown(stop).ConfigureAwait(false);
+            await Wsl.RenewNetwork(stop).ConfigureAwait(false);
+            Learn("renewed", Engine.Moment());
+        }, _ => Task.FromResult(this["renewed"].Length > 0), () => this["renewed"].Length > 0, CanStop: false),
+        new("try", async stop =>
+        {
+            if (Any() is { } one && await Engine.NetworkOf(one, stop).ConfigureAwait(false) is var mode && Engine.IsSubstitute(mode))
+            {
+                if (Engine.IsBeforeRestart(this["renewed"])) throw new Problem(Problem.RestartNeeded, mode);
+                // Who tries it once more wants all of it once more.
+                Learn("renewed", "");
+                throw new Problem(Problem.SubstituteNetwork, "", ("name", one.Name), ("mode", mode));
+            }
+            Learn("tried", "1");
+        }, _ => Task.FromResult(this["tried"] == "1"))
+    ];
+}
+
 /// <summary>WSL in its new version, or put back in the version that it has, and a Linux that starts with it.</summary>
-internal sealed class WslUpdate(Engine engine, Note note) : Job(engine, note)
+internal sealed class WslUpdate(Engine engine, Note note) : WslJob(engine, note)
 {
     private bool IsRepair => Note.Kind == "wsl-repair";
-    private Dictionary<string, string> Yes => Note.Plan.Where(entry => entry.Key.StartsWith("yes ", StringComparison.Ordinal)).ToDictionary(entry => entry.Key[4..], entry => entry.Value);
+    private bool IsInstall => Note.Kind == "wsl-install";
+    private string Installer => this["from"].Length > 0 ? this["from"] : this["image"];
 
     protected override IReadOnlyList<Step> Make() =>
     [
+        .. this["address"].Length > 0 ? [new Step("download", async stop => Learn("image", await Engine.Images.Get(this, this["address"], this["sha"], ".msi", (done, total) => Report("download", done, total), stop).ConfigureAwait(false)),
+            _ => Task.FromResult(this["put"] == "1" || this["image"].Length > 0 && File.Exists(this["image"])))] : Array.Empty<Step>(),
         // The installer of Windows ends every Linux without a question. So the question comes right before it, also when this goes on after days.
         new("install", async stop =>
         {
             await Engine.CheckEnds(Yes, this, stop).ConfigureAwait(false);
+            if (IsInstall && Wsl.Look(Installer) is null) throw new Problem(Problem.NotInstaller, "", ("file", Installer));
             await Wsl.ShutDown(stop).ConfigureAwait(false);
             // Without anything to put back Windows can still install WSL, and does the parts that are missing.
-            var done = IsRepair ? await Wsl.Repair(stop).ConfigureAwait(false) : Repaired.Nothing;
+            var done = IsInstall ? await Wsl.Install(Installer, stop).ConfigureAwait(false) : IsRepair ? await Wsl.Repair(stop).ConfigureAwait(false) : Repaired.Nothing;
             if (done == Repaired.Nothing) await Wsl.Update(stop).ConfigureAwait(false);
             if (done == Repaired.AfterRestart) Learn("restart", Engine.Moment());
-            // The version is the same as before, so it proves nothing.
+            // The version can be the same as before, so it proves nothing.
             if (IsRepair) Learn("repaired", "1");
-        }, async stop => IsRepair ? this["repaired"] == "1" && Wsl.HasPlatform && await Wsl.Version(stop).ConfigureAwait(false) is not null : await Wsl.Version(stop).ConfigureAwait(false) >= Version.Parse(this["version"]), CanStop: false),
+            if (IsInstall) Learn("put", "1");
+        }, async stop =>
+        {
+            if (IsRepair) return this["repaired"] == "1" && Wsl.HasPlatform && await Wsl.Version(stop).ConfigureAwait(false) is not null;
+            var (now, wanted) = (await Wsl.Version(stop).ConfigureAwait(false), Version.Parse(this["version"]));
+            // An earlier one was wanted as well. Until the restart the files of the one before can still be there.
+            return IsInstall ? this["put"] == "1" && (this["restart"].Length > 0 || now is not null && (now.Major, now.Minor, now.Build) == (wanted.Major, wanted.Minor, wanted.Build)) : now >= wanted;
+        }, CanStop: false),
         new("try", async stop =>
         {
-            if (Wsl.List().Where(linux => Engine.Owner(linux).Length == 0 && linux.State == LinuxState.Ready && File.Exists(linux.Disk)).OrderByDescending(linux => linux.IsDefault).FirstOrDefault() is { } one)
+            if (Any() is { } one)
             {
                 try { await Engine.Ask(one.Id, "", "true", [], stop).ConfigureAwait(false); }
                 // The files of WSL are not all in their places yet, so this says nothing about the repair. After the restart it goes on by itself, and then an error counts.
@@ -153,13 +229,4 @@ internal sealed class WslUpdate(Engine engine, Note note) : Job(engine, note)
     ];
 
     protected override IReadOnlyList<string> Tells => ["restart"];
-
-    internal void Replace()
-    {
-        Note.State = JobState.GivenUp;
-        Save();
-    }
-
-    /// <summary>Windows has the one version or the other, never a half one.</summary>
-    protected override Task Undo(CancellationToken stop) => Task.CompletedTask;
 }

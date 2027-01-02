@@ -22,7 +22,7 @@ internal sealed class Developers(MainWindow window, IManager manager)
     {
         var (ticks, add) = Ticks(tools, chosen => Follow(row, manager.AddTools(row.Target, chosen)));
         LineButton To(string glyph, string words, Func<SidePanel, Task> go) => new(new Command(Lang.Say("dev." + words), () => go(panel), glyph), Lang.Say($"dev.{words}.why"));
-        panel.Body = new Stack([Words.Body(Lang.Say("tools.lead")), .. tools.Where(tool => tool.IsComing).Select(Coming), .. ticks, .. tools.Where(tool => tool.IsThere).Select(There), Words.Section(Lang.Say("dev.more")),
+        panel.Body = new Stack([Words.Body(Lang.Say("tools.lead")), .. tools.Where(tool => tool.IsComing).Select(Coming), .. ticks, .. tools.Where(tool => tool.IsThere).Select(tool => There(row, tool, panel)), Words.Section(Lang.Say("dev.more")),
             To("code", "tools", panel => More(row, tools, panel)), To("checklist", "setup", panel => Setup(row, panel)), To("contents", "programs", panel => Programs(row, panel)),
             Words.Section(Lang.Say("dev.accounts")), To("signature", "git", panel => Git(row, panel)), To("signIn", "github", panel => GitHub(row, panel)), To("agentEndpoint", "codex", panel => Codex(row, panel)),
             Words.Section(Lang.Say("dev.projects")), To("globe", "browsers", panel => BrowserTests(row, panel)), To("phone", "android", panel => Android(row, panel))]);
@@ -39,7 +39,14 @@ internal sealed class Developers(MainWindow window, IManager manager)
 
     // The person left and came back while work went on. Without this line nobody knows what is being installed.
     private static ProgressStep Coming(Tool tool) => new(tool.Name, Jsy.Desktop.StepState.Running) { Message = Lang.Say("tools.coming") };
-    private static PanelLine There(Tool tool) => new("check", tool.Name, Lang.Say("tools.there"));
+    private PanelLine There(LinuxRow row, Tool tool, SidePanel back)
+    {
+        if (!Engine.HasVersions(tool.Id)) return new("check", tool.Name, Lang.Say("tools.there"));
+        var change = new Command(Lang.Say("tool.change"), () => Other(row, tool, back), "renew").Button();
+        // Several buttons with the same word stand below each other.
+        AutomationProperties.SetName(change, Lang.Say("tool.change.of", Manager.NameOf(tool.Id)));
+        return new("check", tool.Name, Lang.Say("tools.there"), change);
+    }
     // Without internet nobody can say it, and some tools don't say it at all. "0 B" would be wrong.
     private static string Size(long bytes) => bytes > 0 ? Lang.Size(bytes) : "";
 
@@ -72,6 +79,39 @@ internal sealed class Developers(MainWindow window, IManager manager)
         return ([.. ticks.Select(line => new PanelLine(line.Tick, line.Version))], add);
     }
 
+    // ---- Another version of a tool that is there
+
+    private Task Other(LinuxRow row, Tool tool, SidePanel back)
+    {
+        var panel = new AskedPanel { Title = Lang.Say("tool.title", Manager.NameOf(tool.Id)), Detail = Lang.Say("tool.detail", row.Name, tool.Version), Previous = back };
+        return panel.Ask(window, Asked.Linux(row), stop => manager.VersionsOf(row.Target, tool, stop), all => Lines(row, tool, panel, all));
+    }
+
+    private void Lines(LinuxRow row, Tool tool, AskedPanel panel, IReadOnlyList<ToolVersion> all)
+    {
+        string name = Manager.NameOf(tool.Id);
+        if (all.Count == 0)
+        {
+            panel.Body = new Stack([new PanelLine("globe", Lang.Say("tool.unknown", name), Lang.Say("tool.unknown.why")) { State = State.Caution }]);
+            panel.SetButtons(new Command(Lang.Say("tool.again"), () => Other(row, tool, panel.Previous!), "renew").Button(Look.Main));
+            return;
+        }
+        bool Has(ToolVersion one) => (tool.Version + ".").StartsWith(one.Id + ".", StringComparison.Ordinal);
+        var chosen = all.FirstOrDefault(Has) ?? all[0];
+        string Says() => Lang.Say(Has(chosen) ? "tool.stay" : "tool.go", chosen.Name);
+        var change = new Command(Says(), () => Follow(row, manager.ChangeTool(row.Target, tool, chosen, Manager.IsHeld(tool, chosen.Id, all))), "renew");
+        var lines = all.Select(one =>
+        {
+            string words = string.Join(", ", new[] { one.Name, Has(one) ? Lang.Say("releases.yours") : "", one == all[0] && all.Count > 1 ? Lang.Say("tool.first") : "" }.Where(word => word.Length > 0));
+            var line = Choice.Pick("version", words, Manager.IsHeld(tool, one.Id, all) ? Lang.Say("tool.held", one.Name) : Lang.Say("tool.newer"));
+            line.IsChecked = one == chosen;
+            line.Checked += (_, _) => { chosen = one; change.Words = Says(); };
+            return line;
+        }).ToArray();
+        panel.Body = new Stack([Words.Body(Lang.Say("tool.lead", name)), .. lines, new PanelLine("information", Lang.Say("tool.others"), Lang.Say(tool.Id == "node" ? "tool.others.node" : "tool.others.why"))]);
+        panel.SetButtons(change.Button(Look.Main));
+    }
+
     private static AskedPanel Panel(LinuxRow row, string words, SidePanel back) => new() { Title = Lang.Say($"dev.{words}.title", row.Name), Detail = row.System, Previous = back };
 
     // ---- More tools and the two settings
@@ -96,7 +136,7 @@ internal sealed class Developers(MainWindow window, IManager manager)
         }).Button());
         panel.Body = new Stack([.. ticks.Count > 0 ? [Words.Body(Lang.Say("dev.tools.lead"))] : (UIElement[])[], .. tools.Where(tool => tool.IsComing).Select(Coming), .. ticks,
             Words.Section(Lang.Say("dev.tools.settings")), .. all.Where(tool => Engine.ToolSettings.Contains(tool.Id)).Select(Setting),
-            .. there.Length > 0 ? [Words.Section(Lang.Say("dev.tools.there")), .. tools.Where(tool => tool.IsThere).Select(There), Words.Small(Lang.Say("dev.tools.update.why"))] : (UIElement[])[]]);
+            .. there.Length > 0 ? [Words.Section(Lang.Say("dev.tools.there")), .. tools.Where(tool => tool.IsThere).Select(tool => There(row, tool, panel)), Words.Small(Lang.Say("dev.tools.update.why"))] : (UIElement[])[]]);
         add.IsHidden = ticks.Count == 0;
         panel.SetButtons(update.Button(), add.Button(Look.Main));
     }

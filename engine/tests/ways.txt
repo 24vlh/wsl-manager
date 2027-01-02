@@ -26,6 +26,8 @@ FolderName.Locked  Only the disk tool acts on it.
 FolderName.Line  The number of the line in /etc/fstab. The window names the file.
 SshKey.Line  The key itself, for its removal. The window shows its owner, kind and fingerprint.
 Linux.DiskFile  The window shows the whole path, with Disk.
+WslRelease.Address  Where the installer lies. The window hands the release back unchanged.
+WslRelease.Sha256  The engine compares the file with it. The window hands the release back unchanged.
 LinuxData.Range  Numbers of the containers of a login. The window hands them back unchanged.
 LinuxData.Uid  A number of the login. The window shows its name.
 PodmanVolume.Labels  They go along into the new Linux, unchanged.

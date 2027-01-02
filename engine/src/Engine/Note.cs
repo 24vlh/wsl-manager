@@ -67,4 +67,6 @@ public sealed record Description(string Name, string User, string System, string
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }
     public static string BesideBackup(string file) => file + ".json";
+    /// <summary>A disk that is a backup has its own. Otherwise the one in its folder speaks for it.</summary>
+    public static Description? OfDisk(string file) => Read(BesideBackup(file)) ?? Read(Path.Combine(Path.GetDirectoryName(file)!, BesideDisk));
 }

@@ -38,12 +38,25 @@ internal sealed class AccessPanel : AskedPanel
             }
             var word = new Command(Lang.Say(login.Password == PasswordState.Set ? "access.password.new" : "access.password.set"), async () => { await manager.ChoosePassword(row.Target, login.Name); await window.ShowAccess(row, this); }, "lock");
             word.Off = access.CanChoosePassword ? null : Lang.Say("access.password.cant");
+            var usual = new Command(Lang.Say("login.make"), async () => { await manager.MakeUsual(row.Target, login.Name); await window.ShowAccess(row, this); }, "setDefault") { IsHidden = login.IsDefault };
+            var remove = new Command(Lang.Say("login.remove"), async () =>
+            {
+                var files = LoginPanel.Files(login.Name);
+                if (await window.Ask(LoginPanel.Remove(row, login.Name, files))) await manager.RemoveLogin(row.Target, login.Name, files.IsChecked == true);
+                await window.ShowAccess(row, this);
+            }, "delete") { IsDanger = true, IsHidden = login.Uid < 1000, Off = login.IsDefault ? Lang.Say("login.remove.usual") : null };
             // An empty one opens the login for everybody who can type in this Linux, which is something else than none.
             string has = Lang.Say(login.Password switch { PasswordState.Set => "access.password.is", PasswordState.Empty => "access.password.empty", _ => "access.password.none" });
             lines.Add(new LineDisclosure("profile", login.IsDefault ? Lang.Say("access.usual", login.Name) : login.Name, may + ". " + has,
-                new Stack(asks, new Cluster(word.Button()), new FactGrid(new Fact(Lang.Say("access.number"), login.Uid.ToString(Lang.Culture)), new Fact(Lang.Say("access.shell"), login.Shell)), Rules(login.Rules)))
+                new Stack(asks, new Cluster(word.Button(), usual.Button(), remove.Button(Look.Quiet)), new FactGrid(new Fact(Lang.Say("access.number"), login.Uid.ToString(Lang.Culture)), new Fact(Lang.Say("access.shell"), login.Shell)), Rules(login.Rules)))
                 { DetailState = login.Password == PasswordState.Empty ? State.Caution : State.Normal });
         }
+        lines.Add(new LineButton(new Command(Lang.Say("login.add"), () => { window.Open(new LoginPanel(row, async (name, may, usual) =>
+        {
+            await manager.AddLogin(row.Target, name, may, usual);
+            await manager.ChoosePassword(row.Target, name);
+            await window.ShowAccess(row);
+        }) { Previous = this }); }, "addMember"), Lang.Say("login.add.why")));
         if (access.Rules.Count > 0)
         {
             // Exactly as they stand in Linux, with the file of each, for whoever knows them.

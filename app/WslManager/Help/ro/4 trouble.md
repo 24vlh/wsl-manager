@@ -28,7 +28,7 @@ WSL 1 păstra Linux ca un folder cu fișiere. **Convertește-l** îi dă un disc
 
 ## Windows și Linux nu ajung unul la celălalt
 
-**Stare** arată rețeaua WSL. Când cea obișnuită nu pornește, WSL ia una de înlocuire, iar unele conexiuni se întrerup. În meniul de deasupra listei alege **Oprește tot…**, apoi verifică din nou. Dacă rămâne așa, repornește Windows.
+**Stare** arată rețeaua WSL. Când cea obișnuită nu pornește, WSL ia una de înlocuire, iar unele conexiuni se întrerup. Alege acolo **Repară rețeaua…**. Windows îți cere permisiunea și repornește serviciul acestei rețele, iar înainte se închide tot ce este deschis în Linux. Dacă rețeaua de înlocuire rămâne, aplicația oferă o repornire a Windows. Alege **Repornire**, nu **Închidere**: la **Închidere** Windows păstrează părți din el pentru următoarea pornire.
 
 ## Nu pornește niciun Linux sau WSL lipsește
 

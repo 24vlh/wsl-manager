@@ -12,7 +12,7 @@ internal static class InstallPage
     /// <param name="ready">It is installed and has started once.</param>
     /// <param name="restart">Windows was changed and needs a restart before it can go on.</param>
     /// <param name="removed">The person gave it up, and nothing of it is left.</param>
-    public static (UIElement Page, ShownJob Job) Make(AppShell window, IWork work, Action ready, Action restart, Func<ShownJob, Task> removed)
+    public static (UIElement Page, ShownJob Job) Make(AppShell window, IWork work, bool isFirst, Action ready, Action restart, Func<ShownJob, Task> removed)
     {
         string name = work.Now.Name;
         var job = Work.Show(work);
@@ -38,7 +38,7 @@ internal static class InstallPage
         }
         job.Changed += Draw;
         Draw();
-        return (new Stack(title, view, new Cluster(view.StopButton(), giveUp.Button(Look.Quiet))), job);
+        return (new Stack(title, view, isFirst ? new PanelLine("information", Lang.Say("welcome.title"), Lang.Say("welcome.why")) : null, new Cluster(view.StopButton(), giveUp.Button(Look.Quiet))), job);
     }
 
     /// <summary>What an installation left behind. It names exactly what goes.</summary>

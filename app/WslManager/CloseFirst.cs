@@ -47,17 +47,28 @@ internal static class CloseFirst
     private static Task Backup(MainWindow window, IManager manager, LinuxRow linux, bool asksNote = false, Command? next = null)
     {
         var note = new TextBox { MaxLength = Engine.LongestRemark };
+        bool isWhole = false;
+        UIElement Kinds()
+        {
+            var small = Choice.Card("kind", "archive", Lang.Say("kind.small"), Lang.Say("kind.small.why", Lang.Size(linux.Last?.Bytes ?? linux.Bytes / 4)));
+            var whole = Choice.Card("kind", "physicalDrive", Lang.Say("kind.whole"), Lang.Say("kind.whole.why", Lang.Size(linux.Bytes)));
+            (small.IsChecked, whole.IsChecked) = (!isWhole, isWhole);
+            whole.Checked += (_, _) => isWhole = true;
+            small.Checked += (_, _) => isWhole = false;
+            return Choice.Cards(Lang.Say("kind.which"), small, whole);
+        }
         return Run(window, manager, linux, async use =>
         {
             if (use.IsFree && !asksNote) return true;
             string to = window.BackupFolder(linux);
             var question = new ConfirmPanel(Lang.Say("save.ask", linux.Name), Lang.Say(use.IsFree ? "save.go" : "save.close"), Lang.Say(use.IsFree ? "save.goes" : "save.closes", linux.Name, to), danger: !use.IsFree);
-            // The same field comes with a second question, so what was typed is still there.
+            // A program that starts after the answer brings a second question. What was typed and chosen is still there.
             (note.Parent as Field)?.Children.Remove(note);
             question.With(new Field(Lang.Say("note.field"), note, Lang.Say("note.help")));
+            if (asksNote || !use.IsFree) question.With(Kinds());
             if (Without(use) is { } without) question.With(without);
             return await window.Ask(use.IsFree ? question : question.With(Lines(linux.Name, use)));
-        }, use => manager.Backup(linux.Target, use, note.Text.Trim()), next);
+        }, use => manager.Backup(linux.Target, use, note.Text.Trim(), isWhole), next);
     }
 
     /// <summary>Folders on other disks are not in a backup. Whoever makes one has to know it, not only whoever looks for it later.</summary>
