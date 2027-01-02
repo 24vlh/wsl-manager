@@ -360,6 +360,9 @@ internal sealed class World : IWsl, IDisposable
     public Task Stop(string name, CancellationToken stop) { At("before stopping " + name); if (going.ContainsKey(Named(name).Id)) throw new Problem(Problem.TargetChanged, "There is no distribution with the supplied name."); running.Remove(Named(name).Id); Open.Remove(Named(name).Id); Stuck.Remove(Named(name).Id); At("after stopping " + name); return Task.CompletedTask; }
     /// <summary>Which Linux stays open without a window, each time somebody asked for it.</summary>
     public readonly List<Guid> Holds = [];
+    /// <summary>What ssh.sh says, and how it was asked: as whom, with which words, and what stood before the script.</summary>
+    public Func<IReadOnlyList<string>, string> SshTool = _ => "ready\n";
+    public readonly List<(string User, IReadOnlyList<string> Words, string Before)> SshAsked = [];
     /// <summary>Those that stay open now.</summary>
     public readonly HashSet<Guid> Open = [];
     public Task Hold(Guid id, CancellationToken stop) { Holds.Add(id); Open.Add(id); Start(All.Single(linux => linux.Id == id)); return Task.CompletedTask; }
@@ -739,6 +742,8 @@ internal sealed class World : IWsl, IDisposable
         else if (script == Engine.Script("right.sh")) { Rights[values[0]] = values[1]; said = "ready\n"; }
         else if (script.Contains("wsl-manager-extra.pid")) said = ExtraTool(values);
         else if (script == Engine.Script("git.sh")) said = GitTool(values);
+        else if (script == Engine.Script("ssh-root.sh")) { SshAsked.Add((user, values, "")); said = "ready\n"; }
+        else if (script.EndsWith(Engine.Script("ssh.sh"), StringComparison.Ordinal)) { SshAsked.Add((user, values, script[..^Engine.Script("ssh.sh").Length])); said = SshTool(values); }
         else if (script == Engine.Script("mine.sh")) said = MineTool(linux);
         else if (script == Engine.Script("volumes.sh")) said = VolumesTool(linux, values);
         else if (script == Engine.Script("projects.sh")) said = ProjectsTool;

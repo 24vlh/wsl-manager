@@ -1796,6 +1796,88 @@ await Test("the disk tool reaches a shell unchanged, and a changed one does not 
     Check(changed.Code == 3 && changed.Out == "" && changed.Wrong.Contains("arrived changed"), $"{changed}");
 });
 
+// ---- SSH
+const string SshHome = "/home/alex", SshHere = "ssh\tOpenSSH_10.0p2\nopenssl\ngit\nsystemd\nhome\t" + SshHome + "\n";
+const string SshFull = SshHere + "ssh-manager\nkey\tid_ed25519\tlocked\tthere\tright\tstart\tyes\tno\t1766600000\t256 SHA256:aaa alex at home (ED25519)\npublic\tid_ed25519\tssh-ed25519 AAAA alex at home\n"
+    + "key\told\topen\tmissing\twide\teach\tno\tno\t1766600000\t2048 SHA256:bbb no comment (RSA)\nkey\tsecret.pem\tlocked\tmissing\tright\teach\tno\tno\t1766600000\t\nkey\tauto\tlocked\tthere\tright\tautoadd\tno\tyes\t1766600000\t256 SHA256:ddd x (ED25519)\nloaded\tSHA256:aaa\nloaded\tSHA256:ccc\n"
+    + "foreign\tSHA256:ccc\tcamera\nserver\tweb-1\t203.0.113.10\tdeploy\t2222\tid_ed25519\t-\nserver\tweb-2\t10.0.0.12\t-\t22\t-\tweb-1\nown\tmine\t192.0.2.9\talex\t22\t~/.ssh/old\t-\n"
+    + "tunnel\t1\tShop database\tlocal\tweb-1\t5433\tdb.internal:5432\ton\truns\t1766600000\ntunnel\t3\tBrowse\tsocks\tweb-1\t1080\t-\toff\tstopped\t\naccount\t" + SshHome + "/work\tAlex W\talex@work.example\told\ton\nready\n";
+await Test("everything about SSH of one login, read as Linux says it", async () =>
+{
+    using var world = await Pc();
+    world.SshTool = _ => SshFull;
+    var ssh = await world.Reopen().Ssh(Centos(world), "alex");
+    Check(ssh is { IsThere: true, CanKeep: true, HasGit: true, HasSystemd: true, HasManager: true, ManagerSigns: false, Home: "/home/alex", Keys.Count: 4, Servers.Count: 3, Tunnels.Count: 2 }, $"{ssh}");
+    Check(ssh.Keys.Single(key => key.Name == "id_ed25519") is { Type: "ED25519", Bits: 256, Fingerprint: "SHA256:aaa", Comment: "alex at home", IsLocked: true, IsLoaded: true, IsKept: true, IsBroken: false, Opens: KeyOpens.Start, Public: "ssh-ed25519 AAAA alex at home" }, $"{ssh.Keys[1]}");
+    Check(ssh.Keys.Single(key => key.Name == "old") is { Type: "RSA", Comment: "", IsLocked: false, IsLoaded: false, IsBroken: true, Half: PublicHalf.Missing, IsOpenToOthers: true }, "The broken key.");
+    Check(ssh.Keys.Single(key => key.Name == "secret.pem") is { Type: "", Fingerprint: "", IsLoaded: false } && ssh.Keys.Single(key => key.Name == "auto") is { Opens: KeyOpens.Elsewhere, HasTrouble: true }, "What can't be read, and what another tool opens.");
+    Check(ssh.Vault is [{ Name: "camera", IsLoaded: true }], "The key of SSH Manager.");
+    Check(ssh.Servers[0] == new SshServer("web-1", "203.0.113.10", "deploy", 2222, "id_ed25519", "") && ssh.Servers[1] == new SshServer("web-2", "10.0.0.12", "", 22, "", "web-1") && !ssh.Servers[2].IsOwn, "The servers.");
+    Check(ssh.Tunnels[0] is { Number: 1, Kind: TunnelKind.Local, Goal: "db.internal:5432", Starts: true, Now: TunnelNow.Runs, Since: not null } && ssh.Tunnels[1] is { Kind: TunnelKind.Socks, Goal: "", Starts: false, Now: TunnelNow.Stopped, Since: null }, "The tunnels.");
+    Check(ssh.Accounts is [{ Folder: SshHome + "/work", Key: "old", Signs: true }], "The account of a folder.");
+});
+await Test("a passphrase reaches Linux through the input and never as a value", async () =>
+{
+    using var world = await Pc();
+    world.SshTool = words => words[0] == "look" ? SshHere + "ready\n" : "ready\n";
+    const string word = "it's a \"long\" $word \\ `id`";
+    var engine = world.Reopen();
+    await engine.MakeKey(Centos(world), "alex", "ed25519", 256, "id_new", "alex@pc", KeyOpens.Start, word);
+    await engine.ChangePassphrase(Centos(world), "alex", "id_new", word, word + "2");
+    Check(world.SshAsked.All(one => one.Words.All(value => !value.Contains("long"))), "A passphrase stands in the list of running programs.");
+    var make = world.SshAsked.Single(one => one.Words[0] == "make");
+    Check(make.User == "alex" && make.Words.SequenceEqual(["make", "ed25519", "256", "id_new", "alex@pc", "start"]), string.Join(' ', make.Words));
+    // A real shell reads it back. It gets only the words before the script, so it touches nothing.
+    var how = new ProcessStartInfo("/bin/sh") { RedirectStandardInput = true, RedirectStandardOutput = true };
+    using var shell = Process.Start(how)!;
+    await shell.StandardInput.WriteAsync(world.SshAsked.Single(one => one.Words[0] == "change").Before + "printf '%s\\n' \"$secret\" \"$fresh\" \"${#run_text}\"\n"); shell.StandardInput.Close();
+    string[] back = (await shell.StandardOutput.ReadToEndAsync()).Split('\n');
+    Check(back[0] == word && back[1] == word + "2" && int.Parse(back[2]) > 1000, string.Join('|', back));
+    Check(await Refused(() => engine.LoadKey(Centos(world), "alex", "id_new", "two\nlines")) is { Code: Problem.SshRefused }, "Two lines are two answers for ssh-keygen.");
+});
+await Test("what SSH needs comes first, and only what it needs", async () =>
+{
+    using var world = await Pc();
+    world.SshTool = words => words[0] == "look" ? "systemd\nhome\t" + SshHome + "\nready\n" : "ready\n";
+    await world.Reopen().MakeKey(Centos(world), "alex", "ed25519", 256, "id_new", "", KeyOpens.Start, "a long word");
+    Check(world.SshAsked.Select(one => one.User + " " + string.Join(' ', one.Words.Take(2))).SequenceEqual(["alex look", "root alex get", "root alex stay", "alex make ed25519"]), string.Join(", ", world.SshAsked.Select(one => string.Join(' ', one.Words))));
+    world.SshAsked.Clear(); world.SshTool = words => words[0] == "look" ? SshHere + "ready\n" : "ready\n";
+    await world.Reopen().SaveServer(Centos(world), "alex", new SshServer("web-1", "203.0.113.10", "", 22, "", ""));
+    Check(world.SshAsked.All(one => one.User == "alex") && world.SshAsked[^1].Words.SequenceEqual(["server", "web-1", "203.0.113.10", "-", "22", "-", "-", "-"]), "It asked the administrator for nothing, or said it in another way.");
+});
+await Test("a no of SSH is a problem, and the no of a server is an answer", async () =>
+{
+    using var world = await Pc();
+    var engine = world.Reopen();
+    world.SshTool = _ => "no passphrase-wrong\nready\n";
+    Check(await Refused(() => engine.LoadKey(Centos(world), "alex", "work", "x")) is { Code: Problem.SshRefused } wrong && wrong.Facts["reason"] == "passphrase-wrong", "A wrong passphrase.");
+    world.SshTool = _ => "said\trefused\nssh\tPermission denied (publickey).\nready\n";
+    Check(await engine.TestServer(Centos(world), "alex", "web-1") is { IsGood: false, Reason: "refused", Words: "Permission denied (publickey)." }, "A server that refuses.");
+    world.SshTool = _ => "said\tin\nsees\talex-pop\nready\n";
+    Check(await engine.TestServer(Centos(world), "alex", "github.com", true) is { IsGood: true, Account: "alex-pop" }, "A Git site.");
+    world.SshTool = _ => "shows\tSHA256:new\t(ED25519)\nknown\tSHA256:old\t(ED25519)\nready\n";
+    Check(await engine.Identity(Centos(world), "alex", "web-1") is { Shows: "SHA256:new", Known: "SHA256:old", Kind: "ED25519" }, "Another identity.");
+    world.SshTool = _ => "half";
+    Check(await Refused(() => engine.UnloadKeys(Centos(world), "alex")) is { Code: Problem.LinuxFailed }, "Half an answer counts.");
+});
+await Test("Linux goes on while a tunnel runs, and not for one that did not start", async () =>
+{
+    using var world = await Pc();
+    world.SshTool = _ => "said\tport-busy\nno not-started\nready\n";
+    Check(await world.Reopen().StartTunnel(Centos(world), "alex", 1) is { Reason: "port-busy" } && world.Holds.Count == 0, "It holds Linux for nothing.");
+    world.SshTool = words => words[0] == "look" ? SshFull : "ready\n";
+    Check((await world.Reopen().StartTunnel(Centos(world), "alex", 1)).IsGood && world.Holds.Count == 1, "Nothing holds Linux.");
+    Check(await world.Reopen().SaveTunnel(Centos(world), "alex", new SshTunnel(0, "New", TunnelKind.Remote, "web-1", 8080, "localhost:3000", false)) == 4, "A new one takes a number that is there.");
+});
+await Test("a key from another Linux keeps its bytes", async () =>
+{
+    using var world = await Pc();
+    byte[] key = [.. "any bytes, with a line end\r\nand one more\n"u8];
+    world.SshTool = words => words[0] switch { "look" => SshHere + "ready\n", "give" => "bytes\t" + Convert.ToBase64String(key) + "\nready\n", _ => "ready\n" };
+    await world.Reopen().BringKey(Centos(world), "alex", "work", Centos(world), "maria", "id_work", KeyOpens.Each, "");
+    Check(world.SshAsked.Single(one => one.Words[0] == "take") is { User: "alex" } take && take.Before.Contains("bytes='" + Convert.ToBase64String(key) + "'") && world.SshAsked.Single(one => one.Words[0] == "give").User == "maria", "It arrived changed or as somebody else.");
+});
+
 // ---- Who can open and administer a Linux
 await Test("the rules of sudo: the last one that fits counts", () =>
 {
