@@ -120,6 +120,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  ssh:
+    name: SSH with a real server, ${{ matrix.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu, centos]
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Keys, servers, tunnels and Git, with and without systemd
+        run: |
+          bash engine/ssh.sh "$SYSTEM" 2>&1 | tee "ssh-$SYSTEM.txt"
+
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssh-${{ matrix.system }}
+          path: ssh-${{ matrix.system }}.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   # The servers of others can be away. So this one starts only by hand and holds back no source.
   internet:
     name: ${{ matrix.system }}, with everything from the internet
