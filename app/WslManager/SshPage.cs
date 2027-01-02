@@ -77,20 +77,23 @@ internal sealed partial class SshPage
 
         keys = new(Lang.Say("ssh.keys.list"), key => key.Id, key => key.Name);
         keys.AddColumn(Lang.Say("ssh.key"), _ => new RecordTitle(), (cell, key) => (cell.Glyph, cell.Title, cell.Detail) = (key.File is null ? "vault" : "key", key.Name, key.File is { } file ? Kind(file.Type, file.Bits) : Lang.Say("ssh.key.vault"))).Width = 1.5;
-        keys.AddColumn(Lang.Say("ssh.now"), _ => new RowState(), (cell, key) => (cell.State, cell.Label, cell.Detail) = StateOf(key)).Width = 1.5;
+        var state = keys.AddColumn(Lang.Say("ssh.now"), _ => new RowState(), (cell, key) => (cell.State, cell.Label, cell.Detail) = StateOf(key));
+        // A very narrow list needs its room for the name of a key.
+        (state.Width, state.StackBelow) = (1.5, 420);
         var starts = keys.AddText(Lang.Say("ssh.key.starts"), key => key.File is { } file ? Opening(file) : Lang.Say("ssh.opens.vault"));
         (starts.Width, starts.StackBelow) = (1.4, 560);
         var uses = keys.AddText(Lang.Say("ssh.key.uses"), key => key.File is { } file && here is { } now && Uses(now, file.Name) is { Count: > 0 } some ? string.Join(", ", some.Select(one => one.Short)) : Lang.Say(key.File is null ? "ssh.key.uses.vault" : "ssh.key.uses.none"));
         (uses.Width, uses.StackBelow) = (1.7, 820);
         string repair = Lang.Say("ssh.key.repair"), unload = Lang.Say("ssh.key.unload"), load = Lang.Say("ssh.key.load"), openIt = Lang.Say("ssh.key.open");
         keys.AddStep(key => key.File is not { } file ? key.IsLoaded ? null : new NextStep(openIt, OpenManager)
-            : file.IsBroken ? new NextStep(repair, () => Repair(here!, file)) : new NextStep(file.IsLoaded ? unload : load, () => file.IsLoaded ? Unload(here!, file) : Load(here!, file)), repair, unload, load, openIt);
+            : file.IsBroken ? new NextStep(repair, () => Repair(here!, file)) : new NextStep(file.IsLoaded ? unload : load, () => file.IsLoaded ? Unload(here!, file) : Load(here!, file)), repair, unload, load, openIt).StackBelow = 340;
         keys.AddMenu(key => Lang.Say("ssh.more", key.Name), key => key.File is { } file ? Menu(file) : [new Command(openIt, OpenManager, "vault")]);
         keys.Activated += key => { if (key.File is { } file) { if (file.IsBroken) Repair(here!, file); else Show(here!, file); } };
 
         servers = new(Lang.Say("ssh.servers"), one => one.Name, one => one.Name);
         servers.AddColumn(Lang.Say("ssh.server"), _ => new RecordTitle { Glyph = "server" }, (cell, one) => (cell.Title, cell.Detail) = (one.Name, Address(one))).Width = 2;
-        servers.AddColumn(Lang.Say("ssh.access"), _ => new RowState(), (cell, one) => (cell.State, cell.Label, cell.Detail) = StateOf(one)).Width = 1.8;
+        var access = servers.AddColumn(Lang.Say("ssh.access"), _ => new RowState(), (cell, one) => (cell.State, cell.Label, cell.Detail) = StateOf(one));
+        (access.Width, access.StackBelow) = (1.8, 420);
         var with = servers.AddText(Lang.Say("ssh.key"), one => one.Key.Length > 0 ? one.Key : Lang.Say("ssh.key.none"));
         (with.Width, with.StackBelow) = (1.1, 820);
         servers.AddActions(new RowAction<SshServer>("testAccess", Lang.Say("ssh.server.test"), one => Test(here!, one)), new RowAction<SshServer>("terminal", Lang.Say("ssh.server.open"), one => here!.Way.OpenServer(one.Name)));
@@ -99,11 +102,12 @@ internal sealed partial class SshPage
 
         tunnels = new(Lang.Say("ssh.tunnels"), one => one.Number.ToString(Lang.Culture), one => one.Name);
         tunnels.AddColumn(Lang.Say("ssh.tunnel"), _ => new RecordTitle { Glyph = "connection" }, (cell, one) => (cell.Title, cell.Detail) = (one.Name, Way(one))).Width = 2;
-        tunnels.AddColumn(Lang.Say("ssh.now"), _ => new RowState(), (cell, one) => (cell.State, cell.Label, cell.Detail) = (Running(one).State, Running(one).Words, Starting(one))).Width = 1.8;
+        var runs = tunnels.AddColumn(Lang.Say("ssh.now"), _ => new RowState(), (cell, one) => (cell.State, cell.Label, cell.Detail) = (Running(one).State, Running(one).Words, Starting(one)));
+        (runs.Width, runs.StackBelow) = (1.8, 420);
         var through = tunnels.AddText(Lang.Say("ssh.through"), one => one.Server);
         (through.Width, through.StackBelow) = (1.1, 820);
         string stop = Lang.Say("ssh.tunnel.stop"), start = Lang.Say("ssh.tunnel.start");
-        tunnels.AddStep(one => new NextStep(one.Now == TunnelNow.Stopped ? start : stop, () => one.Now == TunnelNow.Stopped ? Start(here!, one) : Stop(here!, one)), stop, start);
+        tunnels.AddStep(one => new NextStep(one.Now == TunnelNow.Stopped ? start : stop, () => one.Now == TunnelNow.Stopped ? Start(here!, one) : Stop(here!, one)), stop, start).StackBelow = 340;
         tunnels.AddMenu(one => Lang.Say("ssh.more", one.Name), Menu);
         tunnels.Activated += one => Show(here!, one);
 

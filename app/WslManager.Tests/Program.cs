@@ -68,6 +68,9 @@ internal static class Program
                     var one = new Pictures(() => Window(manager()), (look, text) => (started.Look, started.TextSize) = (look, text)).Add(name, Opened, arguments[0] == "pictures" ? Sizes.LargeText | Sizes.LargestText : Sizes.Wide);
                     wrong += arguments[0] switch
                     {
+                        // The list is behind the panel up to 888. JSY Desktop 1.0.0-rc.5 gives its rows no width there, and its check then also reads the last one, which is out of view
+                        // and gets its width before anybody can see it. So both sides of that step begin with a window of their own, and every width is looked at.
+                        "widths" when name == "BackupNoSum" => one.Widths(to: 888) + one.Widths(from: 896),
                         "widths" => one.Widths(),
                         "tour" => one.Tour(Path.Combine(folder, name + ".txt")),
                         _ => one.Run(folder, "1/1", Looks.Light, Sizes.All, Lang.Current)

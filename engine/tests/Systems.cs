@@ -296,7 +296,13 @@ internal static class Systems
         Is($"and {programs.Count(one => one.IsChosen)} of them somebody chose", programs.Count(one => one.IsChosen) is > 0 and var chosen && chosen < programs.Count, null);
         await As("root", "mkdir -p /data/site/node_modules/x /mnt/c/far; echo '{ \"name\": \"x\" }' >/data/site/node_modules/x/package.json; echo '{}' >/data/site/package.json; echo '{}' >/mnt/c/far/package.json; chmod -R a+rX /data");
         await As("alex", "mkdir -p ~/shop ~/.cache/y; printf '{\\n  \"name\": \"@me/shop\",\\n  \"devDependencies\": { \"@playwright/test\": \"1\", \"playwright\": \"1\" }\\n}\\n' >~/shop/package.json; echo '{}' >~/.cache/y/package.json");
+        string bare = "";
+        try { await engine.Projects(linux); } catch (Problem problem) when (problem.Code == Problem.ToolMissing) { bare = $"{problem.Facts["tool"]}"; }
+        Is("without Node.js it names pnpm before anything is installed", bare == "pnpm", bare);
+        // Two that only have to be there. The real ones come with --online.
+        await As("root", "for tool in node pnpm; do printf '#!/bin/sh\\n' >/usr/local/bin/$tool; chmod 755 /usr/local/bin/$tool; done");
         var projects = await engine.Projects(linux);
+        await As("root", "rm /usr/local/bin/node /usr/local/bin/pnpm");
         Is("it finds the projects of its login", projects is [{ Folder: "/data/site", Name: "", Playwright: "" }, { Folder: Home + "/shop", Name: "@me/shop", Playwright: "@playwright/test playwright" }], string.Join("\n", projects));
         // The image of Ubuntu brings Git along.
         Is("nobody has a name in Git yet", await engine.Git(linux) is { Name: "" } git && (git.Version == "") == (await As("root", "command -v git || true") == ""), null);
