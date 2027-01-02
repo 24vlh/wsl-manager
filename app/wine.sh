@@ -13,7 +13,7 @@ podman build -q -t $image "$project/app/wine" 8>&- >/dev/null || exit 1
 ( set -e; bring; cd "$copy/app"; library
   build publish WslManager.Tests/WslManager.Tests.csproj -c Release -p:InWine=true -o out/wine.new --disable-build-servers
   rm -rf "$out"; mkdir -p "$out/results"; mv out/wine.new "$out/app" ) || exit 1
-to=(); mode=("$@"); many=$((parts * 4))
+to=(); mode=("$@"); many=${MANY:-$((parts * 4))}
 case "${1:-}" in widths) mode=(widths);; pictures) mkdir -p "$2"; to=(-v "$(realpath "$2"):/out"); mode=(drawn /out);;
   review) mkdir -p "$2"; to=(-v "$(realpath "$2"):/out"); mode=(review /out); many=${MANY:-120};; esac
 one() { podman run --rm --network none --cap-drop all --security-opt no-new-privileges --memory 3g --memory-swap 3g --pids-limit 1000 -e ONLY_SCREENS="${ONLY_SCREENS:-}" -v "$out/app:/app:ro" "${to[@]}" $image /run.sh "$@" 8>&-; }

@@ -135,9 +135,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Ubuntu confines the program that checks passwords by its path, also inside a container. CentOS lets only root read them, so a login and a service of a person fail there. WSL has no such rule.
+      - name: Take away a rule of this computer that WSL does not have
+        if: matrix.system == 'centos'
+        run: |
+          if [ -f /etc/apparmor.d/unix-chkpwd ]; then sudo apparmor_parser --remove /etc/apparmor.d/unix-chkpwd; echo "The rule is gone."; else echo "There is no such rule."; fi
+
       - name: Keys, servers, tunnels and Git, with and without systemd
         run: |
           bash engine/ssh.sh "$SYSTEM" 2>&1 | tee "ssh-$SYSTEM.txt"
+
+      - name: Say what the kernel refused
+        if: failure()
+        run: |
+          sudo dmesg | grep -i denied | tail -n 20 || true
 
       - name: Keep what it said
         if: always()
@@ -243,9 +254,10 @@ jobs:
           global-json-file: global.json
           check-latest: false
 
+      # A part that starts Wine once has 280 seconds. With 32 parts the slowest of these computers needs about half of that.
       - name: Measure every screen at every width
         run: |
-          PARTS=4 SHARE="$PART/4" bash app/wine.sh widths 2>&1 | tee "widths-$PART.txt"
+          MANY=32 PARTS=4 SHARE="$PART/4" bash app/wine.sh widths 2>&1 | tee "widths-$PART.txt"
 
       - name: Keep what it said
         if: always()
