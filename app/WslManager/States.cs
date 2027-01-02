@@ -84,10 +84,10 @@ internal static class States
     public static string Late(Problem cause, string where, string name) => cause.Code is Problem.DriveGone or Problem.NoSpace or Problem.PlanBroken or Problem.NoTask or Problem.AccessRefused or Problem.TargetBusy
         ? Lang.Say($"{where}.{cause.Code}", Drive(cause.Facts.GetValueOrDefault("folder", "")), name) : Lang.Say(where + ".other");
 
-    public static string Act(LinuxRow row) => Lang.Say(row.Now switch { RowNow.DiskMissing => "do.find", RowNow.DiskMoved => "do.use", RowNow.Broken => "do.why", RowNow.OldKind => "do.convert", _ => "do.open" });
+    public static string Act(LinuxRow row) => Lang.Say(row.Now switch { RowNow.DiskMissing => "do.find", RowNow.DiskMoved => "do.use", RowNow.Broken => "do.why", RowNow.OldKind => "do.convert", _ => "do.terminal" }, row.Name);
 
-    /// <summary>Everything that the button of a row can say, so that its column has room for each.</summary>
-    public static readonly string[] Acts = ["do.open", "do.find", "do.use", "do.why", "do.convert"];
+    /// <summary>Everything that the button with words in a row can say, so that its column has room for each.</summary>
+    public static readonly string[] Acts = ["do.find", "do.use", "do.why", "do.convert"];
 }
 
 /// <summary>The sentence on top of the list: whether all is well, and otherwise the one thing that needs the person most.</summary>

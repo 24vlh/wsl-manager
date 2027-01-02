@@ -4,7 +4,7 @@ A backup is one file with everything on the disk of a Linux.
 
 ## Make one now
 
-In the menu of the Linux choose **Back up now**. If programs run in it, you see them first, because only a closed Linux can be copied whole.
+Press the sign **Back up now** in the row of the Linux. To add a note, choose **Back up with a note…** in its menu. If programs run in it, you see them first, because only a closed Linux can be copied whole.
 
 ## Let it happen by itself
 

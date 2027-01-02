@@ -4,7 +4,7 @@ O copie de siguranță este un singur fișier cu tot ce este pe discul unui Linu
 
 ## Fă una acum
 
-În meniul sistemului Linux alege **Fă acum o copie de siguranță**. Dacă în el rulează programe, le vezi întâi, pentru că doar un Linux închis poate fi copiat întreg.
+Apasă semnul **Fă acum o copie** în rândul sistemului Linux. Pentru o notiță alege **Fă o copie cu notiță…** în meniul lui. Dacă în el rulează programe, le vezi întâi, pentru că doar un Linux închis poate fi copiat întreg.
 
 ## Lasă-le să se facă de la sine
 

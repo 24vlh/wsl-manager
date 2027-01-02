@@ -132,6 +132,8 @@
   "backup.late.target-busy": { "en": "Next: after the unfinished work", "ro": "Urmează după lucrarea neterminată" },
   "backup.late.other": { "en": "The last automatic one failed", "ro": "Ultima automată nu a reușit" },
 
+  "do.terminal": { "en": "Open a terminal in {0}", "ro": "Deschide un terminal în {0}" },
+  "do.backup.row": { "en": "Back up {0} now", "ro": "Fă acum o copie a lui {0}" },
   "do.open": { "en": "Open", "ro": "Deschide" },
   "do.find": { "en": "Find disk", "ro": "Găsește discul" },
   "do.use": { "en": "Use it there", "ro": "Folosește-l acolo" },

@@ -249,6 +249,8 @@ public partial interface IManager
     bool TellsWhenClosed { get; }
     Task TellWhenClosed();
     Task SetPlan(Target linux, BackupPlan? plan);
+    /// <summary>Start it without a window. It runs until somebody stops it, also after this app is closed.</summary>
+    Task Start(Target linux);
     Task Stop(Target linux, LinuxUse seen);
     Task MakeFirst(Target linux);
     /// <summary>Opens a window of Linux in which the person types the password twice. False when nothing was changed.</summary>

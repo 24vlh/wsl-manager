@@ -4,7 +4,7 @@ The list shows every Linux on this PC and whether it works. What needs you stand
 
 ## Open one
 
-Press **Open** in its row. A window opens in which you type commands. New to this? Read the [first steps](first).
+Press the sign **Open a terminal** in its row. A window opens in which you type commands. A press on its state starts or stops it without a window. New to this? Read the [first steps](first).
 
 ## Copy files between Windows and Linux
 

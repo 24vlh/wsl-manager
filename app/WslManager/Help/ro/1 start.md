@@ -4,7 +4,7 @@ Lista arată fiecare Linux de pe acest PC și dacă funcționează. Ce are nevoi
 
 ## Deschide unul
 
-Apasă **Deschide** în rândul lui. Se deschide o fereastră în care scrii comenzi. Ești la început? Citește [primii pași](first).
+Apasă semnul **Deschide un terminal** în rândul lui. Se deschide o fereastră în care scrii comenzi. O apăsare pe starea lui îl pornește sau îl oprește fără fereastră. Ești la început? Citește [primii pași](first).
 
 ## Copiază fișiere între Windows și Linux
 

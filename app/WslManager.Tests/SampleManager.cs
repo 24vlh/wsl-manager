@@ -204,6 +204,9 @@ public sealed partial class SampleManager : IManager
         return Task.FromException(all.First(row => row.Name == linux.Name).Cause!);
     }
     public async Task Open(Target linux) { await Starts(linux); Done.Add("open " + linux.Name); }
+    /// <summary>It lies in another folder from now on.</summary>
+    public void LiesIn(string name, string folder) => Change(Named(name), row => row with { Linux = row.Linux with { Folder = folder } });
+    public async Task Start(Target linux) { await Starts(linux); Done.Add("start " + linux.Name); Change(linux, row => row with { Now = RowNow.Running }); }
     public async Task OpenFiles(Target linux, string folder = "") { await Starts(linux); if (Refuses is not null) throw Refuses; Done.Add(("files " + linux.Name + " " + folder).TrimEnd()); }
 
     public IReadOnlyList<IWork> Unfinished() => unfinished;

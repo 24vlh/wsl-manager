@@ -24,9 +24,10 @@ Nothing is installed, and .NET is included. The program is not signed, so Window
 | To do this | Choose |
 | --- | --- |
 | Put a first Linux on this PC, with WSL if it is missing | **Install Ubuntu** on the first page, or another one there |
-| Open a Linux | **Open** in its row |
+| Open a Linux | The sign **Open a terminal** in its row |
+| Start or stop it without a window | A press on its state |
 | Reach its files from Windows | **Its files in Windows Explorer** in its menu |
-| Back it up now | **Back up now** in its menu |
+| Back it up now | The sign **Back up now** in its row |
 | Have it backed up every day or week while nobody uses it | **Backups and details**, then **Automatic backup** |
 | Go back to an earlier day | A backup in **Backups and details**, then **Go back to this…** |
 | Get single files out of a backup | **Get single files…** |

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using Jsy.Desktop;
@@ -224,7 +225,7 @@ internal static class Newer
                 {
                     var way = Begin(manager => manager.Hold = ("save", 0.5));
                     before = Backups(way);
-                    way.Menu("Ubuntu", "Back up now").See("Copy Ubuntu");
+                    way.Press("Back up Ubuntu now").See("Copy Ubuntu");
                     way.Shell.Close();
                     way.Title("Work is still running");
                     return way;
@@ -261,11 +262,14 @@ internal static class Newer
             }),
             ("the file for whoever helps shows what is in it, and holds each Linux and no name of a person", () =>
             {
-                using var way = Begin();
+                // The invented person is not the one of this PC, so one Linux lies in the folder of whoever runs this.
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                using var way = Begin(manager => manager.LiesIn("Ubuntu", home + @"\AppData\Local\wsl\ubuntu"));
                 way.Press("Settings").Press("Make the file…").See("This is everything that the file will contain.");
-                string Text() => string.Join("\n", Parts<TextBox>(way.Shell).Where(box => box.IsVisible).Select(box => box.Text).Concat(Parts<TextBlock>(way.Shell).Where(text => text.IsVisible).Select(text => text.Text)));
+                // Only the panel: the list behind it names the folders of this PC, which its own person may see.
+                string Text() => way.Shell.Panel is not { } panel ? "" : string.Join("\n", Parts<TextBox>(panel).Where(box => box.IsVisible).Select(box => box.Text).Concat(Parts<TextBlock>(panel).Where(text => text.IsVisible).Select(text => text.Text))).Replace("\u2060", "").Replace("\ufeff", "").Replace("\u200b", "");
                 way.Until(() => Text().Contains("Shop: Ubuntu 24.04", StringComparison.Ordinal), "The Linux systems are not in it.");
-                Check(!Text().Contains("maria", StringComparison.OrdinalIgnoreCase), "It holds the name of a person.");
+                Check(Text().Contains(@"%USERPROFILE%\AppData\Local\wsl\ubuntu", StringComparison.Ordinal) && !Text().Contains(home, StringComparison.OrdinalIgnoreCase), "It holds the folder of a person.");
             }),
             ("a small file that somebody reads at this moment is written all the same", () =>
             {
@@ -354,7 +358,7 @@ internal static class Newer
             ("where the app can save nothing, it says that its own folder has to move", () =>
             {
                 using var way = Begin(manager => manager.Refused = new Problem(Problem.AccessRefused, "", ("folder", @"C:\Program Files\WSL Manager\Data"), ("own", "1")));
-                way.Menu("Test", "Back up now").See("can't save anything in its own folder").See("move its folder");
+                way.Press("Back up Test now").See("can't save anything in its own folder").See("move its folder");
                 Check(!way.Says("Open Windows Security"), "It sends the person to Windows Security, and that doesn't help.");
             }),
             ("the details say where the disk lies, who opens it and what comes from elsewhere", () =>
@@ -414,7 +418,7 @@ internal static class Newer
                 using var way = Begin(manager => manager.Refused = new Problem(Problem.TargetBusy, "", ("name", "Test"), ("waits", "yes")));
                 foreach (string place in new[] { "Back up now", "Back up with a note…" })
                 {
-                    way.Menu("Test", place);
+                    if (place == "Back up now") way.Press("Back up Test now"); else way.Menu("Test", place);
                     if (place != "Back up now") way.Press("Back up");
                     way.See("Earlier work on Test isn't finished. Press Continue").Press("Dismiss");
                     way.Until(() => !way.Says("Earlier work on Test"), "The message stays.");
@@ -430,7 +434,7 @@ internal static class Newer
             {
                 using var heard = new OpenedOutside();
                 using var way = Begin(manager => manager.Fails = ("save", new Problem(Problem.AccessRefused, "Access to the path 'D:\\Linux' is denied.", ("folder", @"D:\Linux"))));
-                way.Menu("Test", "Back up now").See(@"Windows doesn't let this app into D:\Linux").Line("Open Windows Security");
+                way.Press("Back up Test now").See(@"Windows doesn't let this app into D:\Linux").Line("Open Windows Security");
                 way.Until(() => heard.All.Any(one => one.Contains("windowsdefender")), "Nothing opened: " + string.Join(", ", heard.All));
                 way.Manager.Fails = null;
                 way.Press("Try again");
@@ -499,6 +503,8 @@ internal static class Newer
             {
                 using var way = Begin(manager => manager.Hold = ("save", 0.3));
                 way.Menu("Shop", "Start afresh with your files…").Press("Make the new Linux").See("Back up Shop now?").See("npm run dev").Press("Close them and go on").Title("Making a fresh Linux from Shop").Press("Stop").See("Shop is as before.");
+                Check(!way.Says("Stop Shop?"), "The press stopped the Linux too.");
+                way.Until(() => (way.Window.Find("Running, Stop Shop") ?? way.Window.Find("Ready, Start Shop")) is not null, "Its state is no button again.");
                 Check(way.Manager.Taken is null, "Something came along.");
             }),
             ("tools of both lists are added, and what a tool needs is named", () =>
@@ -665,6 +671,34 @@ internal static class Newer
                 way.Menu("Shop", "Stop Shop").See("npm run dev").Press("Close them and stop");
                 way.Until(() => way.Manager.Done.Contains("stop Shop"), "It runs still: " + way.Done);
             }),
+            ("a press on the state starts a Linux without a window, and another one stops it", () =>
+            {
+                using var way = Begin(manager => manager.Running.Clear());
+                way.Press("Ready, Start Test");
+                way.Until(() => way.Manager.Done.Contains("start Test"), "Nothing started: " + way.Done);
+                Check(!way.Done.Contains("open"), "A window opened too: " + way.Done);
+                way.Press("Running, Stop Test");
+                way.Until(() => way.Manager.Done.Contains("stop Test"), "It runs still: " + way.Done);
+                way.Press("Ready, Start Test");
+            }),
+            ("a press on the state of a Linux in use asks before it stops", () =>
+            {
+                using var way = Begin();
+                way.Press("Running, Stop Shop").See("npm run dev");
+                Check(!way.Done.Contains("stop"), "It did not wait for the answer: " + way.Done);
+                way.Press("Close them and stop");
+                way.Until(() => way.Manager.Done.Contains("stop Shop"), "It runs still: " + way.Done);
+            }),
+            ("one that does not start from its state leads to the reason", () =>
+            {
+                using var way = Begin(manager => { manager.Breaks = "Shop"; manager.Running.Clear(); manager.Stop(manager.Named("Shop"), LinuxUse.None); });
+                way.Press("Ready, Start Shop").See("Shop stopped while it started").See("End it and start again");
+            }),
+            ("the whole folder stands in the row, also a long one", () =>
+            {
+                using var way = Begin();
+                way.See(@"AppData\Local\wsl\{5f1c2b7e-90d4-4a36-8c1f-27ab6e03d915}");
+            }),
             ("a leftover folder goes after a yes", () =>
             {
                 using var way = Begin();
@@ -704,7 +738,7 @@ internal static class Newer
             {
                 using var way = Begin(manager => manager.Saving());
                 Button? Opens() => Parts<System.Windows.Controls.ListBoxItem>(way.Window.Window).Where(row => Parts<TextBlock>(row).Any(text => text.Text == "Shop"))
-                    .SelectMany(Parts<Button>).FirstOrDefault(button => button.IsVisible && button.Content as string == "Open");
+                    .SelectMany(Parts<Button>).FirstOrDefault(button => button.IsVisible && AutomationProperties.GetName(button).StartsWith("Open a terminal"));
                 way.See("Being backed up").See("Opens again afterwards");
                 Check(Opens() is { IsEnabled: false }, "It can be opened.");
                 Check(!way.Says("doesn't start"), "It says that it doesn't start.");
@@ -733,7 +767,7 @@ internal static class Newer
                 using var way = Begin(manager => manager.Hold = ("switch", 0));
                 way.Manager.Running.Clear();
                 bool CanOpen() => Parts<System.Windows.Controls.ListBoxItem>(way.Window.Window).Where(row => Parts<TextBlock>(row).Any(text => text.Text == "Shop"))
-                    .SelectMany(Parts<Button>).Any(button => button.IsVisible && button.Content as string == "Open" && button.IsEnabled);
+                    .SelectMany(Parts<Button>).Any(button => button.IsVisible && AutomationProperties.GetName(button).StartsWith("Open a terminal") && button.IsEnabled);
                 way.Menu("Shop", "Backups and details").Title("Shop");
                 Parts<LineButton>(way.Shell.Panel!).First(line => line.IsVisible && line.Title.StartsWith("Today at")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 way.Press("Go back to this…").Press("Go back").See("Start it in its place");

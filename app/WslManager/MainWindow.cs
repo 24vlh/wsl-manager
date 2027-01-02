@@ -121,12 +121,13 @@ public sealed class MainWindow : AppShell
         {
             if (Find(row.Linux.Id) is not { } now) return;
             Choose(now);
-            if (now.Now == RowNow.Running) await Stop(now); else await Starts(now, () => manager.Open(now.Target));
+            if (now.Now == RowNow.Running) await Stop(now); else await Starts(now, () => manager.Start(now.Target));
         })), (cell, row) =>
         {
             (cell.State.State, cell.State.SymbolName, cell.State.Label, cell.State.Detail) = States.Now(row.Linux);
-            cell.State.Follow(Jobs.Find(row.Linux.WorkId));
-            cell.Show(row.Linux);
+            var job = Jobs.Find(row.Linux.WorkId);
+            cell.State.Follow(job);
+            cell.Show(row.Linux, job);
         }).Width = 1.9;
         var backup = list.AddColumn(Lang.Say("list.backup"), _ => new RowState(), (cell, row) =>
         {
@@ -137,28 +138,27 @@ public sealed class MainWindow : AppShell
         backup.SortBy(row => row.Linux.Last?.Made ?? DateTime.MinValue).Width = 1.9;
         backup.HideBelow = 640;
         // The whole path, also a long one: it goes on in the next line after a backslash.
-        var place = list.AddColumn(Lang.Say("list.place"), _ => new System.Windows.Controls.TextBlock { TextWrapping = TextWrapping.Wrap }, (cell, row) =>
+        var place = list.AddColumn(Lang.Say("list.place"), _ => new TextBlock { TextWrapping = TextWrapping.Wrap }, (cell, row) =>
         {
             cell.SetResourceReference(StyleProperty, "SmallText");
-            cell.Text = row.Linux.Linux.Folder.Replace("\\", "\u2060\\\u200B");
-            System.Windows.Automation.AutomationProperties.SetName(cell, row.Linux.Linux.Folder);
+            cell.Text = row.Linux.Linux.Folder.Replace("\\", "\uFEFF\\\u200B");
+            AutomationProperties.SetName(cell, row.Linux.Linux.Folder);
         });
         place.SortBy(row => row.Linux.Linux.Folder).Width = 2.6;
         place.HideBelow = 760;
         var size = list.AddNumber(Lang.Say("list.size"), row => Lang.Size(row.Linux.Bytes), muted: true).SortBy(row => row.Linux.Bytes);
         size.FitTo("999.9 GB");
         size.HideBelow = 760;
-        // Three signs at the same place in every row. A Linux that needs the person has the one button with words in their place.
+        // The signs stand at the same place in every row. A Linux that needs the person has the one button with words in their place.
         var act = list.AddColumn("", row => new ActCell(Act(row.Linux.Id),
-            new Command(Lang.Say("do.backup"), () => { if (Find(row.Linux.Id) is { } now) { Choose(now); CloseFirst.BeginBackup(this, manager, now); } }, "backup"),
-            new Command("SSH", () => { }, "key")), (cell, row) =>
+            new Command(Lang.Say("do.backup.row", row.Linux.Name), () => { if (Find(row.Linux.Id) is { } now) { Choose(now); CloseFirst.BeginBackup(this, manager, now); } }, "backup")), (cell, row) =>
         {
             var command = Act(row.Linux.Id);
             (command.Words, command.IsHidden, command.Off) = (States.Act(row.Linux), !row.Linux.IsMine, WhyClosed(row.Linux));
-            cell.Show(row.Linux, row.HasMain);
+            cell.Show(row.Linux, row.HasMain, row.Linux.Now == RowNow.Making ? WhyClosed(row.Linux) ?? Lang.Say("now.making") : null);
         });
         act.Key = "act";
-        act.FitTo([.. States.Acts.Where(words => words != "do.open").Select(words => new Command(Lang.Say(words), () => { }).Button(Look.Main)), new System.Windows.Controls.StackPanel { Width = 118 }]);
+        act.FitTo([.. States.Acts.Select(words => new Command(Lang.Say(words), () => { }).Button(Look.Main)), new StackPanel { Width = 76 }]);
         list.AddMenu(row => Lang.Say("row.more", row.Linux.Name), row => Menu(row.Linux));
     }
 
@@ -208,7 +208,7 @@ public sealed class MainWindow : AppShell
         if (row.NeedsYou) return [Show("do.details", () => ShowDetails(row), "information"), null, Remove("missing.takeoff", false)];
         var first = Do("do.first", () => MakeFirst(row), "setDefault");
         first.IsHidden = row.Linux.IsDefault;
-        var stop = row.Now == RowNow.Running ? Do("do.stop", () => Stop(row), "stop") : Do("do.start", () => Starts(row, () => manager.Open(row.Target)), "start");
+        var stop = row.Now == RowNow.Running ? Do("do.stop", () => Stop(row), "stop") : Do("do.start", () => Starts(row, () => manager.Start(row.Target)), "start");
         return
         [
             Show("do.details", () => ShowDetails(row), "information"),

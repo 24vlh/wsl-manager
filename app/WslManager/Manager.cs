@@ -422,6 +422,13 @@ public sealed partial class Manager : IManager, IDisposable
         Tell();
     }
 
+    public async Task Start(Target linux)
+    {
+        await Home(linux).ConfigureAwait(false);
+        await Task.Run(() => engine.Start(linux, closing.Token)).ConfigureAwait(false);
+        Tell();
+    }
+
     public async Task OpenFiles(Target linux, string folder = "")
     {
         string home = await Home(linux).ConfigureAwait(false);

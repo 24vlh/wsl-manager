@@ -82,7 +82,7 @@ internal static class Program
                 {
                     var manager = SampleManager.Four(isMissing: false);
                     using var window = new TestWindow(Window(manager));
-                    window.Until(() => window.Find("Open") is not null, "The list did not come.");
+                    window.Until(() => window.Find("Open a terminal in Shop") is not null, "The list did not come.");
                     // F6 goes to the page, which begins with the search. Tab goes on to the chosen row.
                     var way = new List<string>();
                     void Go(Key key)
@@ -103,9 +103,7 @@ internal static class Program
                     using var window = new TestWindow(Window(manager));
                     var shell = (AppShell)window.Window;
                     window.Until(() => window.Find("Find disk") is not null, "The list did not come.");
-                    window.Invoke("More for Shop");
-                    window.Until(() => window.Find("Back up now") is not null, "The menu did not open.");
-                    window.Invoke("Back up now");
+                    window.Invoke("Back up Shop now");
                     window.Until(() => window.Find("Close them and back up") is not null, "Nobody asked.");
                     window.Invoke("Close them and back up");
                     window.Until(() => shell.Panel is ConfirmPanel && window.Find("vim notes.txt") is not null, "The new program was not named.");
@@ -119,24 +117,24 @@ internal static class Program
                     LinuxRow Row(string name) => Task.Run(() => manager.Look(default)).Result.Linux.First(row => row.Name == name);
                     Check(Row("Shop").Now == RowNow.Running, "Shop does not run, so it can't stop behind its menu.");
                     window.Invoke("More for Shop");
-                    window.Until(() => window.Find("Back up now") is not null, "The menu did not open.");
+                    window.Until(() => window.Find("Back up with a note…") is not null, "The menu did not open.");
                     // The Linux of this menu ends by itself, and the question above the list goes.
                     manager.Stop(Row("Shop").Target, Task.Run(() => manager.Uses(Row("Shop").Target, default)).Result);
                     manager.LeaveBackup(Row("Test").Target);
                     window.Until(() => window.Find("Back up Test") is null, "The list did not change.");
                     window.Wait(TimeSpan.FromMilliseconds(500));
-                    Check(window.Find("Back up now") is not null, "The menu went away.");
-                    window.Invoke("Back up now");
+                    Check(window.Find("Back up with a note…") is not null, "The menu went away.");
+                    window.Invoke("Back up with a note…");
                     window.Until(() => shell.Panel is not null, "Nothing came of it.");
                 }),
-                ("one button is the main one, with and without a panel", () =>
+                ("a healthy list has only quiet signs, what needs the person is the one main button, and a panel has its own", () =>
                 {
                     using var window = new TestWindow(Window(SampleManager.Four(isMissing: false)));
                     var shell = (AppShell)window.Window;
                     string[] Main() => [.. Parts<System.Windows.Controls.Button>(window.Window).Where(button => button.IsVisible && IsMain(button)).Select(button => $"\"{button.Content}\" at {button.TranslatePoint(new Point(), shell)}")];
                     int Mains() => Main().Length;
                     window.Until(() => window.Find("Back up Test") is not null, "The list did not come.");
-                    Equal(1, Mains(), "Main buttons beside the list");
+                    Equal(0, Mains(), "Main buttons beside a healthy list");
                     window.Invoke("More for Shop");
                     window.Until(() => window.Find("Backups and details") is not null, "The menu did not open.");
                     window.Invoke("Backups and details");
@@ -144,7 +142,10 @@ internal static class Program
                     window.Wait(TimeSpan.FromMilliseconds(500));
                     Check(Mains() == 1, "The details have other main buttons: " + string.Join(", ", Main()));
                     shell.ClosePanel();
-                    window.Until(() => shell.Panel is null && Mains() == 1, "The list has no main button again.");
+                    window.Until(() => shell.Panel is null && Mains() == 0, "A main button stays beside the list.");
+                    using var other = new TestWindow(Window(SampleManager.Four()));
+                    other.Until(() => other.Find("Find disk") is not null, "The list did not come.");
+                    Equal(1, Parts<System.Windows.Controls.Button>(other.Window).Count(button => button.IsVisible && IsMain(button)), "Main buttons beside a list with a lost disk");
                 }),
                 ("a question that is no fault goes with Leave it, and stays away", () =>
                 {
@@ -303,12 +304,10 @@ internal static class Program
                     manager.Hold = ("save", 0.3);
                     using var window = new TestWindow(Window(manager));
                     var shell = (AppShell)window.Window;
-                    System.Windows.Controls.Button Open() => Parts<System.Windows.Controls.Button>(Parts<System.Windows.Controls.ListBoxItem>(window.Window).First(row => row.IsVisible && Parts<RecordTitle>(row).Any(title => title.Title == "Ubuntu"))).First(button => button.Content as string == "Open");
+                    System.Windows.Controls.Button Open() => Parts<System.Windows.Controls.Button>(Parts<System.Windows.Controls.ListBoxItem>(window.Window).First(row => row.IsVisible && Parts<RecordTitle>(row).Any(title => title.Title == "Ubuntu"))).First(button => System.Windows.Automation.AutomationProperties.GetName(button).StartsWith("Open a terminal"));
                     window.Until(() => window.Find("More for Ubuntu") is not null, "The list did not come.");
                     Check(Open().IsEnabled, "It can't be opened before anything began.");
-                    window.Invoke("More for Ubuntu");
-                    window.Until(() => window.Find("Back up now") is not null, "The menu did not open.");
-                    window.Invoke("Back up now");
+                    window.Invoke("Back up Ubuntu now");
                     window.Until(() => shell.Panel is { Title: "Backing up Ubuntu" } && !Open().IsEnabled, "It can be opened while it is copied.");
                     window.Until(() => Parts<System.Windows.Controls.TextBlock>(shell.Panel!).Any(text => text.IsVisible && text.Text.EndsWith("If you stop: Nothing was removed.")), "Nobody says what stopping means.");
                     window.Invoke("Stop backing up");
@@ -810,11 +809,11 @@ internal static class Screens
         ("ListFailed", () => With(SampleManager.Four(), manager => manager.LookFails = new Problem(Problem.NoAnswer, "wsl.exe --list --verbose: no end after 120 s", ("seconds", "120"))), screen => screen.Wait(400)),
         // With the notice above the list this long menu would end below the picture.
         ("More", () => SampleManager.Four(isMissing: false), screen => More(screen.Wait(300).Press(Say("Leave it")).Wait(300), "Shop")),
-        ("InUse", () => SampleManager.Four(isMissing: false), screen => More(screen, "Shop").Item(Say("Back up now")).Wait(300)),
-        ("BackingUp", () => With(SampleManager.Four(isMissing: false), manager => manager.Hold = ("save", 0.6)), screen => More(screen, "Ubuntu").Item(Say("Back up now")).Came()),
+        ("InUse", () => SampleManager.Four(isMissing: false), screen => Save(screen, "Shop").Wait(300)),
+        ("BackingUp", () => With(SampleManager.Four(isMissing: false), manager => manager.Hold = ("save", 0.6)), screen => Save(screen, "Ubuntu").Came()),
         ("BackupPlan", () => SampleManager.Four(isMissing: false), screen => Leads(Details(screen, "Test"), "Automatic backup")),
         ("BackupLate", () => SampleManager.Four(isMissing: false).Late(new Problem(Problem.DriveGone, "", ("folder", @"F:\Linux"))).OnUsb(), screen => screen.Wait(300).Press(Say("Change automatic backup…")).Wait(300)),
-        ("BackupFailed", () => With(SampleManager.Four(isMissing: false).OnUsb(), manager => manager.Fails = ("save", new Problem(Problem.DriveGone, "", ("folder", @"F:\Linux")))), screen => More(screen, "Ubuntu").Item(Say("Back up now")).Came()),
+        ("BackupFailed", () => With(SampleManager.Four(isMissing: false).OnUsb(), manager => manager.Fails = ("save", new Problem(Problem.DriveGone, "", ("folder", @"F:\Linux")))), screen => Save(screen, "Ubuntu").Came()),
         ("GoingBack", () => With(SampleManager.Four(), manager => { manager.Hold = ("save", 0.5); manager.Running.Clear(); }), screen => Backup(screen).Press(Say("Go back to this…")).Wait(300).Press(Say("Go back")).Came()),
         ("WentBack", () => With(SampleManager.Four(), manager => manager.Running.Clear()), screen => Backup(screen).Press(Say("Go back to this…")).Wait(300).Press(Say("Go back")).Came()),
         ("GoBackFailed", () => With(SampleManager.Four(), manager => { manager.Fails = ("create", new Problem(Problem.NoSpace, "", ("folder", @"C:\Linux"), ("free", (9L << 30).ToString()), ("needed", (14L << 30).ToString()))); manager.Running.Clear(); }), screen => Backup(screen).Press(Say("Go back to this…")).Wait(300).Press(Say("Go back")).Came()),
@@ -884,7 +883,7 @@ internal static class Screens
         ("AllMenu", () => SampleManager.Four(isMissing: false), screen => Everything(screen)),
         ("OldKind", () => SampleManager.Four(isMissing: false).Broken(new Problem(Problem.FirstGeneration)), screen => screen.Wait(300).Press(Say("Convert…")).Wait(200)),
         ("DefaultChanged", () => SampleManager.Four(isMissing: false), screen => More(screen, "Test").Item(Say("Make it the default")).Wait(500)),
-        ("Leaving", () => With(SampleManager.Four(isMissing: false), manager => manager.Hold = ("save", 0.6)), screen => { More(screen, "Ubuntu").Item(Say("Back up now")).Came(); screen.Window.Close(); screen.Wait(300); }),
+        ("Leaving", () => With(SampleManager.Four(isMissing: false), manager => manager.Hold = ("save", 0.6)), screen => { Save(screen, "Ubuntu").Came(); screen.Window.Close(); screen.Wait(300); }),
         ("ShutDown", () => SampleManager.Four(isMissing: false), screen => Everything(screen).Item(Say("Shut down everything…")).Wait(300)),
         ("Repair", () => SampleManager.Four(isMissing: false), screen => Leads(Everything(screen).Item(Say("WSL version and repair…")).Wait(400), "Repair it…")),
         ("Repaired", () => With(SampleManager.Four(isMissing: false), manager => manager.RepairWaits = true), screen => Leads(Everything(screen).Item(Say("WSL version and repair…")).Wait(400), "Repair it…").Press(Say("Close all and repair")).Came()),
@@ -893,7 +892,7 @@ internal static class Screens
         ("Facts", () => SampleManager.Four(), screen => Details(screen, "Shop").Press(Say("Show disk, version and folders")).End()),
         ("AccessRules", () => SampleManager.Four(), screen => Leads(Leads(Details(screen, "Shop"), "Who can open it"), "maria, the usual one").Press(Lang.Count("access.rules.show", 3)).Wait(200)),
         ("UpdatesEach", () => SampleManager.Four(), screen => Leads(Details(screen, "Shop"), "Update its programs…").Press(Lang.Count("updates.show", 31)).Wait(300)),
-        ("Refused", () => With(SampleManager.Four(isMissing: false), manager => manager.Fails = ("save", new Problem(Problem.AccessRefused, "", ("folder", @"D:\Linux")))), screen => More(screen, "Test").Item(Say("Back up now")).Came()),
+        ("Refused", () => With(SampleManager.Four(isMissing: false), manager => manager.Fails = ("save", new Problem(Problem.AccessRefused, "", ("folder", @"D:\Linux")))), screen => Save(screen, "Test").Came()),
         ("Rebuild", () => SampleManager.Four(isMissing: false), screen => More(screen, "Shop").Item(Say("Start afresh with your files…")).Wait(500)),
         ("RebuildFiles", () => SampleManager.Four(isMissing: false), screen => { More(screen, "Shop").Item(Say("Start afresh with your files…")).Wait(500); screen.All<Summary>().Last().IsOpen = true; screen.Wait(300); }),
         ("Rebuilding", () => With(SampleManager.Four(isMissing: false), manager => { manager.Hold = ("bring", 0.5); manager.Running.Clear(); }), screen => More(screen, "Shop").Item(Say("Start afresh with your files…")).Wait(500).Press(Say("Make the new Linux")).Came()),
@@ -941,6 +940,14 @@ internal static class Screens
     {
         string[] rows = [.. screen.Wait(300).All<MenuButton>().Select(System.Windows.Automation.AutomationProperties.GetName).Where(said => said.StartsWith(Lang.Say("row.more", "")))];
         return screen.Menu(Array.IndexOf(rows, Lang.Say("row.more", name)));
+    }
+
+    /// <summary>The sign in the row that backs it up.</summary>
+    private static Screen Save(Screen screen, string name)
+    {
+        screen.Wait(300).All<System.Windows.Controls.Button>().First(button => button.IsVisible && System.Windows.Automation.AutomationProperties.GetName(button).StartsWith(Lang.Say("do.backup.row", name)))
+            .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        return screen;
     }
 
     private static Screen Health(Screen screen) => screen.Wait(300).Page(Say("Health")).Wait(200);
