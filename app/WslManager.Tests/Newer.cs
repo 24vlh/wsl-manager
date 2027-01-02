@@ -128,6 +128,7 @@ internal static class Newer
         return
         [
             .. Earlier(Begin, open),
+            .. SshChecks.Checks(with => Begin(with)),
             .. Waiting.Checks(with => Begin(with)),
             .. OwnLinux.Checks(with => Begin(with)),
             ("before the first Linux every button opens where the person sees it, and the other pages wait", () => BeforeTheFirst(open)),

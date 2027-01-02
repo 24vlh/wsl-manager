@@ -20,25 +20,38 @@ public class Reached : DispatchProxy
 {
     private static readonly HashSet<string> seen = [];
     private SampleManager manager = null!;
+    /// <summary>What answers: the manager itself, or SSH of one login of a Linux.</summary>
+    private object behind = null!;
+    private string first = "", linux = "";
 
     public static IManager By(SampleManager manager)
     {
         var made = Create<IManager, Reached>();
-        ((Reached)(object)made).manager = manager;
+        var mine = (Reached)(object)made;
+        (mine.manager, mine.behind) = (manager, manager);
+        return made;
+    }
+
+    private static ISsh By(SampleManager manager, ISsh ssh, string linux)
+    {
+        var made = Create<ISsh, Reached>();
+        var mine = (Reached)(object)made;
+        (mine.manager, mine.behind, mine.first, mine.linux) = (manager, ssh, "Ssh.", linux);
         return made;
     }
 
     protected override object? Invoke(MethodInfo? method, object?[]? arguments)
     {
-        seen.Add(method!.Name);
+        string name = first + method!.Name;
+        seen.Add(name);
         // Its answer comes when the check says so, as from a Linux that starts first.
-        if (manager.AnswersLater.Contains(method.Name))
+        if (manager.AnswersLater.Contains(name))
         {
-            var question = new Question(method.Name, arguments!.OfType<Target>().FirstOrDefault()?.Name ?? "", arguments!.OfType<CancellationToken>().FirstOrDefault());
+            var question = new Question(name, linux.Length > 0 ? linux : arguments!.OfType<Target>().FirstOrDefault()?.Name ?? "", arguments!.OfType<CancellationToken>().FirstOrDefault());
             manager.Asked.Add(question);
-            return typeof(Reached).GetMethod(nameof(Later), BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(null, [question, () => method.Invoke(manager, arguments)]);
+            return typeof(Reached).GetMethod(nameof(Later), BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(null, [question, () => method.Invoke(behind, arguments)]);
         }
-        try { return method.Invoke(manager, arguments); }
+        try { return method.Invoke(behind, arguments) is var said && said is ISsh ssh ? By(manager, ssh, arguments!.OfType<Target>().First().Name) : said; }
         catch (TargetInvocationException error) when (error.InnerException is { } inner) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(inner); throw; }
     }
 
@@ -49,7 +62,7 @@ public class Reached : DispatchProxy
     }
 
     /// <summary>Everything that the window can ask and order.</summary>
-    private static string[] Wanted => [.. typeof(IManager).GetMethods().Select(method => method.Name).Distinct().Order(StringComparer.Ordinal)];
+    private static string[] Wanted => [.. typeof(IManager).GetMethods().Select(method => method.Name).Concat(typeof(ISsh).GetMethods().Select(method => "Ssh." + method.Name)).Distinct().Order(StringComparer.Ordinal)];
 
     /// <summary>Checks that run in several parts each know a share, and app/wine.sh puts them together. One run with every check says it itself.</summary>
     public static int Report(string[] arguments)

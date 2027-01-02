@@ -95,6 +95,8 @@ rules = [
  ('locked: a check of the health calls it broken', health, 'when (part is "starts" && problem.Code == Problem.TargetBusy)', 'when (part is "none" && problem.Code == Problem.TargetBusy)', ['another program saves a Linux']),
  ('locked: the list says nothing', window, 'saves.Contains(linux.Id) ? RowNow.Saving : ', '', ['is closed and never called broken']),
  ('locked: the window waits for the end of the backup', window, 'plans = Quietly(() => RunPlans(closing.Token));', 'await Quietly(() => RunPlans(closing.Token));', ['window looks on while']),
+ ('a passphrase with a quote ends its words', root / 'src/Engine/Ssh.cs', r'''value.Replace("'", "'\\''")''', 'value', ['a passphrase reaches Linux']),
+ ('the no of a server is a problem', root / 'src/Engine/Ssh.cs', '''if (lines.Any(line => line.StartsWith("said\\t", StringComparison.Ordinal))) return;''', '', ['the no of a server']),
 ]
 wanted = [rule for rule in rules if not only or any(word in rule[0] for word in only)][share[0] - 1::share[1]]
 stale = [name for name, path, old, _, _ in wanted if (project / path).read_text(encoding='utf-8').count(old) != 1]

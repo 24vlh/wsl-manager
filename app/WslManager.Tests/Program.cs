@@ -762,7 +762,7 @@ internal static class Program
 }
 
 /// <summary>The way to each screen, by pressing what a person would press.</summary>
-internal static class Screens
+internal static partial class Screens
 {
     /// <summary>All of them, or only those that were corrected: their names stand in ONLY_SCREENS, with commas.</summary>
     public static IEnumerable<(string Name, Func<SampleManager> Manager, Action<Screen> Open)> Wanted
@@ -777,6 +777,7 @@ internal static class Screens
 
     public static readonly (string Name, Func<SampleManager> Manager, Action<Screen> Open)[] All =
     [
+        .. SshOnes,
         ("New", SampleManager.Empty, screen => screen.Wait(300)),
         ("NewLooks", () => With(SampleManager.Empty(), manager => manager.AnswersLater.Add("Others")), screen => screen.Wait(700)),
         ("Installing", () => With(SampleManager.Empty(), manager => manager.Hold = ("download", 0.54)), screen => screen.Wait(300).Press(Say("Install Ubuntu")).Came()),

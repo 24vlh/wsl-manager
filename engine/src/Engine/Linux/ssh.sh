@@ -230,6 +230,9 @@ end_tunnel() {
   if loop_lives "$1"; then kill "$(cat "$dir/up/$1")" 2>/dev/null || true; fi
   rm -f -- "${dir:?}/up/${1:?}" "${dir:?}/up/${1:?}.on"
 }
+# What the last try said and when, and since when the person trusts a server. Only for their eyes.
+note() { [ ! -d "$dir" ] || set_line "$1" "$2" "$2$tab${3-}$tab$(date +%s)"; }
+unnote() { for list in tested trusted; do [ ! -f "$dir/$list" ] || set_line "$list" "$1"; done; }
 is_number() { case $1 in '' | *[!0-9]*) echo "unknown number"; exit 3 ;; esac; }
 
 # ---- Git
@@ -245,17 +248,21 @@ sign_with() { # FILE on|off, then where: --global or -f FILE
 write_account_ssh() { # NUMBER KEY: an ssh that knows only the key of this account
   printf '# Written by WSL Manager.\nMatch exec "%s ready"\n  IdentityAgent "%s"\n  IdentityFile "%s"\n  IdentitiesOnly yes\n  AddKeysToAgent %s\n' "'$run'" "$dir/agent.sock" "$ssh/$2" "$([ "$(mode_of "$2")" = each ] && echo no || echo yes)" | place "$dir/git-$1.ssh"
 }
+# Everything that GitHub CLI says goes without a question. "gh" can be missing.
+quiet_gh() { GH_PROMPT_DISABLED=1 NO_COLOR=1 timeout 45 gh "$@" 2>/dev/null </dev/null; }
 quiet_git() { there=$1; shift; lead=$(git -C "$there" config --get core.sshCommand 2>/dev/null || echo ssh); GIT_TERMINAL_PROMPT=0 SSH_ASKPASS_REQUIRE=never GIT_SSH_COMMAND="$lead -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15" timeout 60 setsid -w git -C "$there" "$@" 2>&1 </dev/null; }
 
 (
 word=$1; shift
 case $word in
   look)
+    printf 'me\t%s\n' "$(id -un)"
     ! command -v ssh >/dev/null || printf 'ssh\t%s\n' "$(ssh -V 2>&1 | head -n 1)"
     ! command -v openssl >/dev/null || echo openssl
     ! command -v git >/dev/null || echo git
     [ ! -d /run/systemd/system ] || echo systemd
     printf 'home\t%s\n' "$HOME"
+    awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ {print "login\t" $1}' /etc/passwd
     [ ! -d "$ssh/jsy-ssh-manager" ] || echo ssh-manager
     ! command -v git >/dev/null || ! manager_signs || echo manager-signs
     if command -v ssh-keygen >/dev/null && [ -d "$ssh" ]; then
@@ -268,6 +275,7 @@ case $word in
       done
       table tunnels | while IFS= read -r row; do printf 'tunnel\t%s\t%s\n' "$row" "$(tunnel_state "${row%%"$tab"*}")"; done
       table accounts | sed "s/^/account$tab/"
+      table tested | sed "s/^/tested$tab/"; table trusted | sed "s/^/trusted$tab/"
     fi ;;
 
   make) # KIND BITS FILE COMMENT MODE, secret
@@ -337,10 +345,13 @@ case $word in
     [ "$1" = "$7" ] || [ -z "$(row_of servers "$1")" ] || no name-taken
     at=$6 steps=0; while [ -n "$at" ] && [ "$at" != - ]; do [ "$at" != "$1" ] && [ "$at" != "$7" ] && [ "$steps" -lt 20 ] || no goes-in-circles; at=$(row_of servers "$at" | cut -f6); steps=$((steps + 1)); done
     if [ "$7" != - ] && [ "$7" != "$1" ]; then set_line servers "$7"; call servers 6 "$7" "$1"; call tunnels 4 "$7" "$1"; fi
+    unnote "$7"
+    # Another address is another server. With another login or key only the last try counts no more.
+    case $(row_of servers "$1" | cut -f2,4) in "$2$tab$4") [ ! -f "$dir/tested" ] || set_line tested "$1" ;; *) unnote "$1" ;; esac
     set_line servers "$1" "$1$tab$2$tab$3$tab$4$tab$5$tab$6"; settle ;;
   server-away) # NAME
     begin; [ -z "$(table servers | awk -F '\t' -v n="$1" '$6 == n'; table tunnels | awk -F '\t' -v n="$1" '$4 == n')" ] || no in-use
-    set_line servers "$1"; settle ;;
+    set_line servers "$1"; unnote "$1"; settle ;;
   identity) # NAME: what it shows now, and what is known
     need_server "$1"; wake
     if ask_identity "$1"; then
@@ -352,15 +363,17 @@ case $word in
     if ask_identity "$1"; then
       [ "$(print_of "$seen")" = "$2" ] || no other-identity
       [ ! -f "$ssh/known_hosts" ] || ssh-keygen -R "$known" >/dev/null 2>&1 </dev/null || true
-      NAME=$known awk '{$1 = ENVIRON["NAME"]; print}' "$seen" >>"$ssh/known_hosts"; chmod 600 "$ssh/known_hosts"; echo trusted
+      NAME=$known awk '{$1 = ENVIRON["NAME"]; print}' "$seen" >>"$ssh/known_hosts"; chmod 600 "$ssh/known_hosts"; note trusted "$1"; echo trusted
     fi ;;
   test) # NAME [git]. A Git site lets nobody run a command, and says who it sees.
     need_server "$1"; wake
+    why=in
     if [ "${2-}" = git ]; then
       said=$(quiet_ssh -o StrictHostKeyChecking=yes -- "$1") || true
       case $said in *'successfully authenticated'* | *'Welcome to GitLab'* | *'authenticated via'* | *'You can use git'*) printf 'said\tin\n' ;; *) say_reason "$said" ;; esac
       printf '%s\n' "$said" | sed -n -e 's/^Hi \([A-Za-z0-9._-]*\)!.*/\1/p' -e 's/^Welcome to GitLab, @\([A-Za-z0-9._-]*\)!.*/\1/p' -e 's/^Hi there, \([A-Za-z0-9._-]*\)!.*/\1/p' | head -n 1 | sed "s/^/sees$tab/"
-    elif said=$(quiet_ssh -o StrictHostKeyChecking=yes -- "$1" true); then printf 'said\tin\n'; else say_reason "$said"; fi ;;
+    elif said=$(quiet_ssh -o StrictHostKeyChecking=yes -- "$1" true); then printf 'said\tin\n'; else say_reason "$said"; fi
+    note tested "$1" "$why" ;;
 
   tunnel) # NUMBER NAME KIND SERVER PORT GOAL START
     begin; is_number "$1"; for part in "$@"; do one_line "$part"; done; need_server "$4"
@@ -385,6 +398,32 @@ case $word in
     fi ;;
   tunnel-stop) begin; is_number "$1"; end_tunnel "$1" ;;
   tunnel-away) begin; is_number "$1"; if has_systemd; then systemctl --user disable "jsy-tunnel@$1.service" >/dev/null 2>&1 || true; fi; end_tunnel "$1"; set_line tunnels "$1"; settle ;;
+
+  git) # [FOLDER]: name, address and signature of this login, and its projects with their address. They are looked for at home, or in this folder
+    need_git; case ${1-} in '') ;; /*) [ -d "$1" ] || no folder-wrong ;; *) no folder-wrong ;; esac
+    printf 'is\tname\t%s\nis\tmail\t%s\nis\tsigns\t%s\nis\tformat\t%s\nis\tkey\t%s\n' "$(git config --global user.name || true)" "$(git config --global user.email || true)" "$(git config --global --type=bool commit.gpgsign || true)" "$(git config --global gpg.format || true)" "$(git config --global user.signingkey || true)"
+    { timeout 60 find "${1:-$HOME}" -xdev -maxdepth 6 \( -name node_modules -o -name .cache -o -name .local -o -name .npm -o -name .cargo \) -prune -o -name .git -prune -print 2>/dev/null || true; } | head -n 300 | while IFS= read -r file; do
+      url=$(git -C "${file%/.git}" remote get-url origin 2>/dev/null) || continue
+      printf 'project\t%s\t%s\n' "${file%/.git}" "$url"
+    done ;;
+  who) # NAME ADDRESS
+    need_git; one_line "$1"; one_line "$2"; git config --global user.name "$1"; git config --global user.email "$2" ;;
+  github) # Who is signed in, and the keys that GitHub knows of them. Everybody can read both lists.
+    command -v gh >/dev/null || no needs-gh
+    who=$(quiet_gh api user --jq .login) || who=''
+    printf 'sees\t%s\n' "$who"
+    if [ -n "$who" ]; then
+      for list in keys:access ssh_signing_keys:sign; do
+        said=$(quiet_gh api --paginate "users/$who/${list%:*}" --jq '.[].key') || continue
+        [ -z "$said" ] || printf '%s\n' "$said" | sed "s/^/${list#*:}$tab/"
+        echo "knows-${list#*:}"
+      done
+    fi ;;
+  register) # FILE TITLE authentication|signing
+    need_key "$1"; one_line "$2"; command -v gh >/dev/null || no needs-gh; [ -f "$ssh/$1.pub" ] || no no-key
+    if said=$(GH_PROMPT_DISABLED=1 NO_COLOR=1 timeout 45 gh ssh-key add "$ssh/$1.pub" --title "$2" --type "$3" 2>&1 </dev/null); then echo registered; else
+      case $said in *scope* | *'HTTP 404'* | *'HTTP 403'*) no needs-right ;; *'already'*) no key-elsewhere ;; *) printf '%s\n' "$said" | sed "s/^/ssh$tab/"; no not-registered ;; esac
+    fi ;;
 
   sign) # FILE on|off: every commit of this login
     begin; need_git; need_key "$1"; ! manager_signs || no manager-signs; settle; sign_with "$1" "$2" --global ;;

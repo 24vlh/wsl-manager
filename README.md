@@ -38,9 +38,10 @@ Nothing is installed, and .NET is included. The program is not signed, so Window
 | Find a Linux on another drive or in the recycle bin | **Add existing…** |
 | Move your files into a fresh Linux | **Start afresh with your files…** |
 | Add Git, Node.js, Python, Podman and other tools, or a complete setup | **Developer tools…** |
+| Make or bring in an SSH key, have it ready after every start, reach servers by a short name, keep a tunnel open, push to GitHub and sign commits | **SSH** at the top, or the key in the row of a Linux |
 | Update WSL, repair it, shut everything down | The menu above the list |
 
-The app doesn't make, import, copy or unlock SSH keys, and it keeps no names of servers. It shows which keys open a Linux from another computer and can take that access away.
+SSH works in Linux itself, also without this app. A passphrase is kept only when you say so. Then it is encrypted, but what opens it lies in the same Linux, so whoever can use your Windows account can use that key too. The app also shows which keys open a Linux from another computer and can take that access away.
 
 Before anything closes or is deleted, the app names it and asks. The app speaks English and Romanian. **F1** opens its help.
 

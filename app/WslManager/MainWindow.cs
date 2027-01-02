@@ -87,12 +87,16 @@ public sealed class MainWindow : AppShell
         checks = AddPage(Lang.Say("health.page"), () => health.Page);
         checks.HelpSubject = "trouble";
         checks.Refresh = health.Now;
+        ssh = new SshPage(this, manager, closing.Token);
+        keys = AddPage("SSH", () => ssh.Page);
+        keys.HelpSubject = "ssh";
+        keys.Refresh = ssh.Now;
         start.Changed += OfferPages;
 
         Help = () => new HelpSubjects(app.Options.From);
         Command[] general =
         [
-            new(Lang.Say("app.settings"), () => { Open(settings ??= Settings()); }, "adjustments", "Ctrl+,"),
+            new(Lang.Say("app.settings"), () => { Open(settings ??= Settings()); keysLine!.Detail = ssh.Known; }, "adjustments", "Ctrl+,"),
             new(Lang.Say("app.help"), () => ShowHelp(), "help", "F1")
         ];
         Header.SetCommands(general);
@@ -151,15 +155,27 @@ public sealed class MainWindow : AppShell
         size.HideBelow = 760;
         // The signs stand at the same place in every row. A Linux that needs the person has the one button with words in their place.
         var act = list.AddColumn("", row => new ActCell(Act(row.Linux.Id),
-            new Command(Lang.Say("do.backup.row", row.Linux.Name), () => { if (Find(row.Linux.Id) is { } now) { Choose(now); CloseFirst.BeginBackup(this, manager, now); } }, "backup")), (cell, row) =>
+            new Command(Lang.Say("do.backup.row", row.Linux.Name), () => { if (Find(row.Linux.Id) is { } now) { Choose(now); CloseFirst.BeginBackup(this, manager, now); } }, "backup"),
+            new Command(Lang.Say("ssh.row", row.Linux.Name), () => Find(row.Linux.Id) is { } now ? ShowSsh(now) : Task.CompletedTask, "key")), (cell, row) =>
         {
             var command = Act(row.Linux.Id);
             (command.Words, command.IsHidden, command.Off) = (States.Act(row.Linux), !row.Linux.IsMine, WhyClosed(row.Linux));
             cell.Show(row.Linux, row.HasMain, row.Linux.Now == RowNow.Making ? WhyClosed(row.Linux) ?? Lang.Say("now.making") : null);
         });
         act.Key = "act";
-        act.FitTo([.. States.Acts.Select(words => new Command(Lang.Say(words), () => { }).Button(Look.Main)), new StackPanel { Width = 76 }]);
+        act.FitTo([.. States.Acts.Select(words => new Command(Lang.Say(words), () => { }).Button(Look.Main)), new StackPanel { Width = 118 }]);
         list.AddMenu(row => Lang.Say("row.more", row.Linux.Name), row => Menu(row.Linux));
+    }
+
+    private readonly SshPage ssh;
+    private readonly AppPage keys;
+    private SettingLine? keysLine;
+    /// <summary>The keys of this Linux. It starts for them when it is stopped.</summary>
+    internal Task ShowSsh(LinuxRow row)
+    {
+        Choose(row);
+        Page = keys;
+        return Starts(row, () => ssh.Open(row));
     }
 
     private LinuxRow? Find(string id) => pc?.Linux.FirstOrDefault(row => row.Id == id);
@@ -506,6 +522,7 @@ public sealed class MainWindow : AppShell
         int damaged = backups.Fill(all);
         saved.Count = damaged > 0 ? damaged.ToString(Lang.Culture) : "";
         int wrong = health.Fill(pc);
+        ssh.Fill(pc);
         checks.Count = wrong > 0 ? wrong.ToString(Lang.Culture) : "";
         RenewPanel();
         if ((chosen.Length == 0 || Find(chosen) is null) && !(Panel is LinuxPanel { Of.Id: var open } && open == chosen)) chosen = (Sorted().FirstOrDefault(row => row.NeedsYou) ?? pc.Linux.Where(row => row.IsMine).MaxBy(row => row.Used))?.Id ?? "";
@@ -540,7 +557,7 @@ public sealed class MainWindow : AppShell
     {
         bool waits = start.First is not null && pc?.IsEmpty != false;
         if (waits) Page = systems;
-        saved.IsHidden = checks.IsHidden = waits;
+        saved.IsHidden = checks.IsHidden = keys.IsHidden = waits;
     }
 
     /// <summary>The person thinks that it is on now. When it isn't, they hear that somebody looked.</summary>
@@ -742,6 +759,7 @@ public sealed class MainWindow : AppShell
         Title = Lang.Say("app.settings"),
         Body = new SettingsPage(app)
             .Add(Lang.Say("settings.screen"), SettingsPage.Look(app), SettingsPage.Accent(app), SettingsPage.TextSize(app), SettingsPage.Compact(app), SettingsPage.LanguageChoice(app))
+            .Add("SSH", keysLine = new SettingLine("key", Lang.Say("ssh.keys.list"), ssh.Known, new Command(Lang.Say("ssh.manage"), () => { Page = keys; ClosePanel(); }).Button()))
             .Add(Lang.Say("settings.linux"), new SettingLine("laptop", Lang.Say("windows.title"), Lang.Say("settings.update.why"), new Command(Lang.Say("settings.update"), ShowWindows).Button()), Runs(), NewFolder(), Backups(), SettingsPage.Messages(app, Lang.Say("settings.tells")))
             .Add(Lang.Say("settings.app"), [.. Publisher(), new SettingLine("report", Lang.Say("settings.report"), Lang.Say("settings.report.why"), new Command(Lang.Say("settings.report.go"), () => { Support().Open(this); }).Button()),
                 SettingsPage.Kept(app), SettingsPage.About(app)])

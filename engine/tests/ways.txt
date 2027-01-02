@@ -59,3 +59,5 @@ git-signing-setup--ssh-default  The window lists the keys, and the person choose
 wsl-android-sdk--dry-run  It only prints commands. The window says before what will come and how large it is.
 wsl-android-sdk--sdk-root  The script chooses /opt/android-sdk for every login and tells other programs with ANDROID_HOME.
 wsl-test-tooling--dry-run  It only prints commands. The window says before what will come.
+Ssh.CanKeep  OpenSSL comes by itself the first time a passphrase is kept.
+VaultKey.Fingerprint  SSH Manager shows it, and only there the key changes.

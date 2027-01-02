@@ -704,7 +704,7 @@ internal sealed class World : IWsl, IDisposable
     public Func<Linux, string> RoomTool = _ => "used\t1000\npackages\t300\nready\n";
     /// <summary>The person at the window, with the command that it was opened for.</summary>
     public Func<IReadOnlyList<string>, bool> Person = _ => false;
-    public Task<bool> Type(Guid id, string user, IReadOnlyList<string> command, CancellationToken stop) => Task.FromResult(user == (command.Contains("gh") ? "" : "root") && Person(command));
+    public Task<bool> Type(Guid id, string user, IReadOnlyList<string> command, CancellationToken stop) => Task.FromResult((command.Contains("gh") ? user.Length == 0 || SshAsked.Count > 0 && user == SshAsked[^1].User : command[0].StartsWith("ssh", StringComparison.Ordinal) ? user.Length > 0 : user == "root") && Person(command));
     public Task SkipFirstQuestions(Guid id, CancellationToken stop) { At("before the first questions"); Quiet.Add(id); At("after the first questions"); return Task.CompletedTask; }
     public async Task<string> Say(Guid id, string user, string script, IReadOnlyList<string> values, CancellationToken stop, Action<string>? tells = null)
     {
@@ -829,6 +829,7 @@ internal sealed class Desk(World world) : WslManager.App.IDesk
     public void Show(string folder) => Shown.Add(folder);
     public void ShowFile(string file) => Shown.Add(file);
     public void OpenBin() => Shown.Add("the recycle bin");
+    public bool OpenProgram(string name) { Shown.Add(name); return false; }
     public void Restart() => Restarts++;
 }
 

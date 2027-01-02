@@ -214,7 +214,7 @@ internal sealed class Developers(MainWindow window, IManager manager)
         var usual = Choice.Tick(Lang.Say("dev.git.usual"), Lang.Say("dev.git.usual.why"));
         usual.IsChecked = true;
         var clear = Choice.Tick(Lang.Say("dev.git.clear"), Lang.Say("dev.git.clear.why"));
-        var form = new Form(called, mail, signs, git.IsUsual ? null : usual, git.IsClear ? null : clear);
+        var form = new Form(called, mail, signs, States.Leads("key", Lang.Say("ssh.dev.keys", row.Name), Lang.Say("ssh.dev.keys.why"), () => window.ShowSsh(row)), git.IsUsual ? null : usual, git.IsClear ? null : clear);
         form.Check(called, () => name.Text.Trim().Length > 0 ? null : Lang.Say("dev.git.name.missing"));
         form.Check(mail, () => address.Text.Trim() is { Length: > 2 } text && text.IndexOf('@') is > 0 and var at && at < text.Length - 1 && !text.Any(char.IsWhiteSpace) ? null : Lang.Say("dev.git.address.wrong"));
         var save = form.Submit(Lang.Say("dev.git.go"), async () =>

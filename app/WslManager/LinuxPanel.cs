@@ -12,7 +12,7 @@ internal sealed class LinuxPanel : SidePanel
     private readonly RowState state = new();
     private readonly StackPanel backups = new(), without = new(), disks = new();
     private readonly TextBlock how = Words.Small(Lang.Say("details.backups.why"));
-    private readonly LineButton files, plan, room, updates, access;
+    private readonly LineButton files, plan, room, updates, access, ssh;
     private readonly Fact disk = new(Lang.Say("facts.disk")) { CanCopy = true }, kind = new(Lang.Say("facts.kind")), login = new(Lang.Say("facts.login")), origin = new(Lang.Say("facts.origin"));
     private readonly PanelLine back;
     private readonly Command open, save, beside;
@@ -35,9 +35,10 @@ internal sealed class LinuxPanel : SidePanel
         var other = new Command(Lang.Say("facts.back.change"), () => Pick.Folder("linux", Lang.Say("facts.back"), manager.BackFolder(row!.Target) ?? row.Linux.Folder) is { } folder ? SetBack(folder) : Task.CompletedTask);
         beside = new Command(Lang.Say("facts.back.beside"), () => SetBack(null));
         back = new PanelLine("restore", Lang.Say("facts.back"), "", new Cluster(other.Button(), beside.Button(Look.Quiet)));
-        var facts = new Disclosure(Lang.Say("facts.show"), Lang.Say("facts.hide"), new Stack(disk, new FactGrid(origin, kind, login), back, disks));
+        var facts = new Disclosure(Lang.Say("facts.show"), Lang.Say("facts.hide"), new Stack(new FactGrid(origin, kind, login), back, disks));
         Status = state;
-        Body = new Stack(files, Words.Section(Lang.Say("details.backups")), plan, how, backups, without, Words.Section(Lang.Say("details.more")), updates, room, access, facts);
+        ssh = States.Leads("key", Lang.Say("ssh.details"), "", () => window.ShowSsh(row!));
+        Body = new Stack(disk, files, ssh, Words.Section(Lang.Say("details.backups")), plan, how, backups, without, Words.Section(Lang.Say("details.more")), updates, room, access, facts);
         SetCommands(save, open);
     }
 
@@ -128,11 +129,23 @@ internal sealed class LinuxPanel : SidePanel
             disks.Children.Add(Words.Section(Lang.Say("facts.disks")));
             foreach (var one in use.Disks) disks.Children.Add(Line(one));
         }
+        if (!use.Runs) ssh.Detail = Lang.Say("ssh.settings.why");
+        else _ = ReadSsh(linux, mine);
         if (who?.Logins.FirstOrDefault(one => one.IsDefault) is { } usual) login.Value = usual.Name;
         if (who is null) { access.Detail = Lang.Say("details.access.closed", linux.Name); return; }
         int keys = who.Keys.Count(key => key.OpensThis);
         string logins = string.Join(", ", who.Logins.Select(login => login.Name));
         access.Detail = keys == 0 ? logins : Lang.Say("details.access.words", logins, Lang.Count("details.access.keys", keys));
+    }
+
+    private async Task ReadSsh(LinuxRow linux, int mine)
+    {
+        try
+        {
+            var read = await manager.Ssh(linux.Target).Look(window.Life);
+            if (mine == asked) ssh.Detail = SshPage.Summary(read);
+        }
+        catch (Exception error) when (error is Problem or OperationCanceledException) { }
     }
 
     private string Plan() => row?.Plan is { } made ? Lang.Say("details.plan.words", made.Day is { } day ? Lang.Culture.DateTimeFormat.GetDayName(day) : Lang.Say("details.plan.day"), made.Folder, made.Keep) : Lang.Say("details.plan.none");

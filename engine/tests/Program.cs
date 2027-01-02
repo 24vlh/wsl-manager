@@ -1816,6 +1816,13 @@ await Test("everything about SSH of one login, read as Linux says it", async () 
     Check(ssh.Tunnels[0] is { Number: 1, Kind: TunnelKind.Local, Goal: "db.internal:5432", Starts: true, Now: TunnelNow.Runs, Since: not null } && ssh.Tunnels[1] is { Kind: TunnelKind.Socks, Goal: "", Starts: false, Now: TunnelNow.Stopped, Since: null }, "The tunnels.");
     Check(ssh.Accounts is [{ Folder: SshHome + "/work", Key: "old", Signs: true }], "The account of a folder.");
 });
+await Test("without a name SSH of the usual login of a Linux is read, and the answer says who it is", async () =>
+{
+    using var world = await Pc();
+    world.SshTool = _ => SshFull.Replace("home\t", "login\talex\nhome\t");
+    await world.Reopen().Ssh(Centos(world), "");
+    Check(world.SshAsked.Count == 1 && world.SshAsked[0].User.Length == 0, $"It asked as \"{world.SshAsked.FirstOrDefault().User}\".");
+});
 await Test("a passphrase reaches Linux through the input and never as a value", async () =>
 {
     using var world = await Pc();
@@ -1853,6 +1860,8 @@ await Test("a no of SSH is a problem, and the no of a server is an answer", asyn
     Check(await Refused(() => engine.LoadKey(Centos(world), "alex", "work", "x")) is { Code: Problem.SshRefused } wrong && wrong.Facts["reason"] == "passphrase-wrong", "A wrong passphrase.");
     world.SshTool = _ => "said\trefused\nssh\tPermission denied (publickey).\nready\n";
     Check(await engine.TestServer(Centos(world), "alex", "web-1") is { IsGood: false, Reason: "refused", Words: "Permission denied (publickey)." }, "A server that refuses.");
+    world.SshTool = _ => "said\trefused\nssh\tPermission denied (publickey).\nno not-led\nready\n";
+    Check(await engine.TestServer(Centos(world), "alex", "web-1") is { Reason: "refused" }, "What the server said is lost when the work stopped over it.");
     world.SshTool = _ => "said\tin\nsees\talex-pop\nready\n";
     Check(await engine.TestServer(Centos(world), "alex", "github.com", true) is { IsGood: true, Account: "alex-pop" }, "A Git site.");
     world.SshTool = _ => "shows\tSHA256:new\t(ED25519)\nknown\tSHA256:old\t(ED25519)\nready\n";
@@ -1876,6 +1885,62 @@ await Test("a key from another Linux keeps its bytes", async () =>
     world.SshTool = words => words[0] switch { "look" => SshHere + "ready\n", "give" => "bytes\t" + Convert.ToBase64String(key) + "\nready\n", _ => "ready\n" };
     await world.Reopen().BringKey(Centos(world), "alex", "work", Centos(world), "maria", "id_work", KeyOpens.Each, "");
     Check(world.SshAsked.Single(one => one.Words[0] == "take") is { User: "alex" } take && take.Before.Contains("bytes='" + Convert.ToBase64String(key) + "'") && world.SshAsked.Single(one => one.Words[0] == "give").User == "maria", "It arrived changed or as somebody else.");
+});
+
+await Test("keys in a folder of Windows, with and without their public half", () =>
+{
+    string folder = Directory.CreateTempSubdirectory("keys").FullName;
+    try
+    {
+        static byte[] Part(byte[] bytes) => [(byte)(bytes.Length >> 24), (byte)(bytes.Length >> 16), (byte)(bytes.Length >> 8), (byte)bytes.Length, .. bytes];
+        static string Armour(string kind, byte[] bytes) => $"-----BEGIN {kind}PRIVATE" + " KEY-----\n" + Convert.ToBase64String(bytes, Base64FormattingOptions.InsertLineBreaks) + $"\n-----END {kind}PRIVATE" + " KEY-----\n";
+        byte[] half = [.. Part("ssh-ed25519"u8.ToArray()), .. Part(new byte[32])], rsa = [.. Part("ssh-rsa"u8.ToArray()), .. Part([1, 0, 1]), .. Part([0, 0x80, .. new byte[511]])];
+        byte[] Open(string cipher, byte[] of) => [.. "openssh-key-v1\0"u8, .. Part(System.Text.Encoding.ASCII.GetBytes(cipher)), .. Part("none"u8.ToArray()), .. Part([]), 0, 0, 0, 1, .. Part(of), .. Part(new byte[64])];
+        void Write(string name, string text) => File.WriteAllText(Path.Combine(folder, name), text);
+        Write("github", Armour("OPENSSH ", Open("none", half))); Write("locked", Armour("OPENSSH ", Open("aes256-ctr", half)).Replace("\n", "\r\n")); Write("locked.pub", "ssh-ed25519 " + Convert.ToBase64String(half) + " me");
+        Write("old", Armour("RSA ", new byte[40])); Write("old.pub", "ssh-rsa " + Convert.ToBase64String(rsa) + " me"); Write("other", Armour("OPENSSH ", Open("none", half))); Write("other.pub", "ssh-rsa " + Convert.ToBase64String(rsa));
+        Write("config", "Host a\n  User b\n  Port 1\n"); Write("half", $"-----BEGIN OPENSSH PRIVATE" + " KEY-----\nAAAA\n-----END\n");
+        var found = Engine.KeysIn(folder).ToDictionary(key => Path.GetFileName(key.File));
+        string print = "SHA256:" + Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(half)).TrimEnd('=');
+        Check(found.Keys.Order().SequenceEqual(["github", "half", "locked", "old", "other"]), string.Join(", ", found.Keys));
+        Check(found["github"] is { Type: "ED25519", Bits: 256, IsLocked: false, HasPublic: false } && found["github"].Fingerprint == print, $"{found["github"]}");
+        Check(found["locked"] is { IsLocked: true, HasPublic: true } && found["locked"].Fingerprint == print, $"{found["locked"]}");
+        Check(found["old"] is { Type: "RSA", Bits: 4096, HasPublic: true }, $"{found["old"]}");
+        Check(found["other"] is { Type: "ED25519", HasPublic: false }, "The half of another key counts as its own.");
+        Check(found["half"] is { Type: "", Fingerprint: "" } && Engine.KeysIn(Path.Combine(folder, "none")).Count == 0, "A damaged file or a folder that is not there.");
+    }
+    finally { Directory.Delete(folder, true); }
+    return Task.CompletedTask;
+});
+await Test("the fingerprint of a Git site is trusted by itself only when the site publishes it", async () =>
+{
+    using var world = await Pc();
+    string shows = Engine.GitSites["github.com"][0];
+    world.SshTool = words => words[0] switch { "identity" => $"shows\t{shows}\t(ED25519)\nready\n", "trust" => "trusted\nready\n", _ => "ready\n" };
+    Check((await world.Reopen().TrustSite(Centos(world), "alex", "github.com")).IsGood && world.SshAsked[^1].Words.SequenceEqual(["trust", "github.com", shows]), "The true one is not trusted.");
+    world.SshAsked.Clear(); shows = Engine.GitSites["gitlab.com"][0];
+    Check(await world.Reopen().TrustSite(Centos(world), "alex", "github.com") is { IsGood: false, Reason: "changed" } && world.SshAsked.All(one => one.Words[0] != "trust"), "Somebody else was trusted as GitHub.");
+});
+await Test("Git of a login, and the same project over SSH", async () =>
+{
+    using var world = await Pc();
+    world.SshTool = _ => "is\tname\tMaria P\nis\tmail\tmaria@example.com\nis\tsigns\ttrue\nis\tformat\tssh\nis\tkey\t" + SshHome + "/.ssh/work.pub\nproject\t" + SshHome + "/b\thttps://github.com/maria-pop/notes\nproject\t" + SshHome + "/a\tgit@github.com:maria-pop/site.git\nready\n";
+    var git = await world.Reopen().GitOf(Centos(world), "alex");
+    Check(git is { Name: "Maria P", Address: "maria@example.com", Signs: true, Key: "work", Projects.Count: 2 }, $"{git}");
+    Check(git.Projects[0] is { OverSsh: "", Host: "github.com" } && git.Projects[1] is { OverSsh: "git@github.com:maria-pop/notes.git", Host: "github.com" }, string.Join(", ", git.Projects));
+    Check(new GitProject("/a", "https://user:" + "secret@example.com/a.git").OverSsh == "git@example.com:a.git" && new GitProject("/a", "/srv/a").OverSsh == "" && new GitProject("/a", "http://example.com/a").OverSsh == "", "Another address.");
+});
+await Test("GitHub learns a key, and asks for the right only when it is missing", async () =>
+{
+    using var world = await Pc();
+    bool mayAdd = false; world.Person = command => mayAdd = command is ["env", _, "gh", "auth", "refresh", ..];
+    world.SshTool = words => words[0] switch { "register" => mayAdd ? "registered\nready\n" : "no needs-right\nready\n", "github" => "sees\tmaria-pop\naccess\tssh-ed25519 AAAA\nknows-access\nready\n", _ => "ready\n" };
+    await world.Reopen().RegisterAtGitHub(Centos(world), "alex", "work", "alex at pc", true);
+    Check(world.SshAsked.Count(one => one.Words.SequenceEqual(["register", "work", "alex at pc", "signing"])) == 2, "It was not tried again.");
+    var keys = await world.Reopen().GitHub(Centos(world), "alex");
+    Check(keys is { Account: "maria-pop", Signing: null } && GitHubKeys.Has(keys.Access, "ssh-ed25519 AAAA a comment") && !GitHubKeys.Has(keys.Access, "ssh-ed25519 BBBB") && !GitHubKeys.Has(keys.Signing, "ssh-ed25519 AAAA"), $"{keys}");
+    world.SshTool = _ => "no needs-gh\nready\n";
+    Check((await world.Reopen().GitHub(Centos(world), "alex")).Account is null, "Without GitHub CLI nobody is signed in, and that is no fault.");
 });
 
 // ---- Who can open and administer a Linux

@@ -20,7 +20,7 @@ internal static class Problems
         [Problem.TargetBusy] = ["name"], [Problem.DiskMissing] = ["name"], [Problem.FirstGeneration] = ["name"], [Problem.NoAnswer] = ["seconds"], [Problem.ToolMissing] = ["name", "tool"],
         [Problem.PasswordMissing] = ["user"], [Problem.InUse] = ["name"], [Problem.ChangedMeanwhile] = ["name"], [Problem.BelongsTo] = ["name", "owner"], [Problem.OtherFiles] = ["folder", "count"],
         [Problem.NoTools] = ["system", "systems"], [Problem.NoUpdates] = ["name"], [Problem.ToolsBusy] = ["name"], [Problem.LinuxFull] = ["name"], [Problem.SettingsForeign] = ["file"], [Problem.ChecksumUnreadable] = ["file"], [Problem.NotTrusted] = ["file"], [Problem.BackupThere] = ["file"],
-        [Problem.NeedsLogin] = ["name"], [Problem.SubstituteNetwork] = ["name"], [Problem.ReadOnly] = ["name"], [Problem.AccessRefused] = ["path"]
+        [Problem.NeedsLogin] = ["name"], [Problem.SubstituteNetwork] = ["name"], [Problem.ReadOnly] = ["name"], [Problem.AccessRefused] = ["path"], [Problem.SshRefused] = ["name", "same"]
     };
 
     /// <summary>Where the general sentence would mislead, the work has one of its own. "Linux doesn't start" is about the one from the backup, not about the one in the list.</summary>
@@ -40,6 +40,7 @@ internal static class Problems
             : problem.Code == Problem.AccessRefused && problem.Facts.GetValueOrDefault("folder") is not { Length: > 0 } ? "problem.access-refused.some"
             : problem.Code == Problem.TargetBusy && problem.Facts.GetValueOrDefault("saves") is { Length: > 0 } ? "problem.target-busy.saves"
             : problem.Code == Problem.TargetBusy && problem.Facts.GetValueOrDefault("waits") is { Length: > 0 } ? "problem.target-busy.waits"
+            : problem.Code == Problem.SshRefused ? "problem.ssh-refused." + problem.Facts.GetValueOrDefault("reason", "other")
             : problem.Code == Problem.ServerRefused && problem.Facts.ContainsKey("busy") ? "problem.server-refused.busy"
             : problem.Code == Problem.WindowsFailed && problem.Facts.GetValueOrDefault("work") == "restart" ? "problem.windows-failed.restart"
             : problem.Code == Problem.DriveGone && problem.Facts.GetValueOrDefault("now") == "other-drive" ? "problem.drive-gone.other" : "problem." + problem.Code;

@@ -134,4 +134,23 @@ if command -v git >/dev/null; then
 fi
 # What others wrote
 has 'the settings of the person stay' '^Host mine' "$(cat $H/.ssh/config)"; has '  and are shown' '^own	mine	192.0.2.9	maria	22' "$(do_it look)"
+# What is known without a new try
+do_it test web-5 >/dev/null; said=$(do_it look); has 'the last try of a server is kept' '^tested	web-3	refused	[0-9]' "$said"; has '  of each' '^tested	web-5	[a-z]' "$said"; has 'whose keys these are' '^me	maria$' "$said"; has 'since when it is trusted too' '^trusted	web-5		[0-9]' "$said"; has 'the people of this Linux are named' '^login	maria' "$said"; hasnt '  and no service' '^login	root\|^login	sshd\|^login	nobody' "$said"
+want 'a server with another address begins again' '^ready' server web-5 127.0.0.2 deploy 2202 work - web-5; said=$(do_it look); hasnt '  without the last try' '^tested	web-5	' "$said"; hasnt '  and without trust' '^trusted	web-5	' "$said"
+if command -v git >/dev/null; then
+  want 'name and address' '^ready' who 'Maria P' maria.p@example.com; said=$(do_it git); has '  are there' '^is	name	Maria P$' "$said"; has '  the address too' '^is	mail	maria.p@example.com$' "$said"; has '  the key that signs' '^is	key	.*/.ssh/id_shop' "$said"
+  has 'the projects with their address' "^project	$H/shop	web-1:shop.git$" "$said"
+  want 'another folder is looked through' '^ready' git /opt; hasnt '  and only that one' '^project' "$said"; want 'a folder that is not there' '^no folder-wrong' git /nowhere
+  want 'GitHub CLI is missing' '^no needs-gh' github
+  # A GitHub CLI of our own, because these boxes have no network. It knows one key, and may add keys only after "allowed" is there.
+  cat >/usr/bin/gh <<'GH'
+#!/bin/sh
+case "$1 $2 $3" in 'api user --jq') echo maria-pop ;; 'api --paginate users/maria-pop/keys') echo 'ssh-ed25519 AAAAknown' ;; 'api --paginate users/maria-pop/ssh_signing_keys') exit 1 ;;
+  'ssh-key add'*) [ -e /tmp/allowed ] || { echo 'HTTP 404: Not Found. This API operation needs the "admin:public_key" scope.' >&2; exit 1; }; echo "$*" >/tmp/added ;; *) exit 9 ;; esac
+GH
+  chmod 755 /usr/bin/gh; rm -f /tmp/allowed /tmp/added
+  said=$(do_it github); has 'who is signed in' '^sees	maria-pop' "$said"; has '  which keys GitHub knows' '^access	ssh-ed25519 AAAAknown' "$said"; has '  that it answered' '^knows-access' "$said"; hasnt '  and that it did not for signatures' '^knows-sign' "$said"
+  want 'without the right nothing is added' '^no needs-right' register id_shop maria@shop authentication
+  touch /tmp/allowed; want 'with it the key is added' '^registered' register id_shop 'maria@shop' signing; has '  the public half, with its title and its kind' "ssh-key add $H/.ssh/id_shop.pub --title maria@shop --type signing" "$(cat /tmp/added)"
+fi
 [ "$faults" = 0 ] && echo 'everything is right' || { echo "$faults faults"; exit 1; }

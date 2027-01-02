@@ -22,6 +22,8 @@ public interface IDesk
     /// <summary>The folder of this file, with the file chosen in it.</summary>
     void ShowFile(string file);
     void OpenBin();
+    /// <summary>Opens a program by its name in the Start menu. False when it isn't there.</summary>
+    bool OpenProgram(string name);
     void Restart();
 }
 
@@ -67,6 +69,19 @@ public sealed partial class WindowsDesk : IDesk
     public void ShowFile(string file) => Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{file}\""))?.Dispose();
 
     public void OpenBin() => Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "shell:RecycleBinFolder");
+
+    public bool OpenProgram(string name)
+    {
+        foreach (var menu in (Environment.SpecialFolder[])[Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.CommonStartMenu])
+        {
+            string folder = Environment.GetFolderPath(menu);
+            if (folder.Length == 0 || !Directory.Exists(folder)) continue;
+            if (Directory.EnumerateFiles(folder, name + ".lnk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).FirstOrDefault() is not { } link) continue;
+            Start(link);
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Windows asks the other programs to close and waits for whoever has something unsaved. It is told directly, without a program between: shutdown.exe once failed to start in a VM,

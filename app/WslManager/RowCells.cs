@@ -63,10 +63,10 @@ internal sealed class ActCell : Grid
     private readonly Grid named = new();
     private readonly StackPanel signs = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
 
-    public ActCell(Command act, Command backup)
+    public ActCell(Command act, Command backup, Command ssh)
     {
         (this.backup, words) = (backup, act.Button());
-        foreach (var button in (Button[])[act.SymbolButton(Look.Usual), backup.SymbolButton()])
+        foreach (var button in (Button[])[act.SymbolButton(Look.Usual), backup.SymbolButton(), ssh.SymbolButton()])
         {
             button.Margin = new Thickness(signs.Children.Count == 0 ? 0 : 4, 0, 0, 0);
             signs.Children.Add(button);
