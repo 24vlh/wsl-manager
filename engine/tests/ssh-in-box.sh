@@ -44,6 +44,8 @@ has 'a plain ssh finds the key by itself' '^deploy$' "$(as ssh -o BatchMode=yes 
 # Tunnels
 mkdir -p /tmp/site; echo 'behind the server' >/tmp/site/index.html; (cd /tmp/site && python3 -m http.server 3000 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 1
 get() { python3 -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:$1', timeout=5).read().decode().strip())" 2>&1 | tail -n 1; }
+# A tunnel that came too early tries again every 10 seconds, and a busy computer needs longer for the first try.
+soon() { local said; for _ in $(seq 30); do said=$(get "$1"); case $said in *"behind the server"*) break;; esac; sleep 1; done; echo "$said"; }
 want 'save a tunnel' '^ready' tunnel 1 'Baza de date' local web-1 5433 localhost:3000 on
 want 'start it' '^ready' tunnel-start 1; hasnt '  without a fault' '^no' "$said"
 has 'something behind the server is here' 'behind the server' "$(get 5433)"
@@ -81,9 +83,9 @@ want 'unload it' '^ready' unload id_shop; want '  then it is not open' '^said	re
 if [ -d /run/systemd/system ]; then
   # Where systemd was not ready at the first key, an agent of its own runs beside it. It ends with Linux, but not with the service of the login.
   echo "  note  the agent of systemd is $(as env XDG_RUNTIME_DIR=/run/user/$(id -u maria) systemctl --user is-active jsy-ssh-agent)"
-  systemctl stop user@$(id -u maria); pkill -u maria; sleep 1; systemctl start user@$(id -u maria); sleep 6
-  has 'after a start the tunnel is there by itself' 'behind the server' "$(get 5433)"
-else pkill -u maria; sleep 1; as bash -ic true </dev/null >/dev/null 2>&1; sleep 4; has 'after a start the first terminal brings the tunnel' 'behind the server' "$(get 5433)"; fi
+  systemctl stop user@$(id -u maria); pkill -u maria; sleep 1; systemctl start user@$(id -u maria)
+  has 'after a start the tunnel is there by itself' 'behind the server' "$(soon 5433)"
+else pkill -u maria; sleep 1; as bash -ic true </dev/null >/dev/null 2>&1; has 'after a start the first terminal brings the tunnel' 'behind the server' "$(soon 5433)"; fi
 has 'after a start ssh gets in without a question' '^deploy$' "$(as ssh -o BatchMode=yes web-1 whoami 2>&1)"
 ! command -v git >/dev/null || want 'after a start Git signs without a question' '^signed' sign-try
 hasnt 'a key that asks is not open' "$(ssh-keygen -lf $H/.ssh/work.pub | awk '{print $2}')" "$(do_it look | grep ^loaded)"

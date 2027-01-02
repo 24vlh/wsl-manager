@@ -36,7 +36,7 @@ The window with an invented PC runs with Wine in a container of Podman, without 
 
 Wine draws the window, moves the focus and hears the keyboard, so a flow that fails there fails in Windows too. It has no client for screen readers. `app/WslManager.Tests/InWine.cs` asks each control for its name and its action directly. So Wine says nothing about how Windows reads a panel out, about which window is in front, about the fonts of Windows or about its messages. The same checks run on a real Windows before a release.
 
-Once in some hundred starts Wine itself ran at address 0. No check had failed then, and the cause is open. `app/wine.sh` knows this text, runs such a part once more from its beginning and says so, with everything that the first try wrote. It does this only when no check had found a fault before the fall. That, a second fall and everything else counts as a fault at once. WPF also ends a program when Windows has none of the fonts that it wants. The container therefore isn't built unless Wine knows the two that stand in for Segoe UI and Consolas.
+Once in some hundred starts Wine itself ran at address 0, or WPF found no font at the first window although the container has them. No check had failed then, and both causes are open. `app/wine.sh` knows these texts, runs such a part once more from its beginning and says so, with everything that the first try wrote. It does this only when no check had found a fault before the fall. That, a second fall and everything else counts as a fault at once. WPF also ends a program when Windows has none of the fonts that it wants. The container therefore isn't built unless Wine knows the two that stand in for Segoe UI and Consolas.
 
 ## On a real Windows
 
