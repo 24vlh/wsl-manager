@@ -156,4 +156,4 @@ GH
   want 'without the right nothing is added' '^no needs-right' register id_shop maria@shop authentication
   touch /tmp/allowed; want 'with it the key is added' '^registered' register id_shop 'maria@shop' signing; has '  the public half, with its title and its kind' "ssh-key add $H/.ssh/id_shop.pub --title maria@shop --type signing" "$(cat /tmp/added)"
 fi
-[ "$faults" = 0 ] && echo 'everything is right' || { echo "$faults faults. What the server said at first:"; head -n 40 /run/a.log; exit 1; }
+[ "$faults" = 0 ] && echo 'everything is right' || { echo "$faults faults. What the server said:"; grep -av '^debug1' /run/a.log | sort | uniq -c | sort -rn | head -n 30; exit 1; }
