@@ -77,7 +77,10 @@ want 'rename the key' '^ready' name id_main id_shop; has '  the server follows' 
 want 'unload it' '^ready' unload id_shop; want '  then it is not open' '^said	refused' test web-1; want 'load it with what is kept' '^ready' load id_shop; want '  then it is' '^said	in' test web-1
 
 # A new start of Linux: nothing of this login runs, and the agent is gone.
-if [ -d /run/systemd/system ]; then systemctl stop user@$(id -u maria); sleep 1; systemctl start user@$(id -u maria); sleep 6
+if [ -d /run/systemd/system ]; then
+  # Where systemd was not ready at the first key, an agent of its own runs beside it. It ends with Linux, but not with the service of the login.
+  echo "  note  the agent of systemd is $(as env XDG_RUNTIME_DIR=/run/user/$(id -u maria) systemctl --user is-active jsy-ssh-agent)"
+  systemctl stop user@$(id -u maria); pkill -u maria; sleep 1; systemctl start user@$(id -u maria); sleep 6
   has 'after a start the tunnel is there by itself' 'behind the server' "$(get 5433)"
 else pkill -u maria; sleep 1; as bash -ic true </dev/null >/dev/null 2>&1; sleep 4; has 'after a start the first terminal brings the tunnel' 'behind the server' "$(get 5433)"; fi
 has 'after a start ssh gets in without a question' '^deploy$' "$(as ssh -o BatchMode=yes web-1 whoami 2>&1)"

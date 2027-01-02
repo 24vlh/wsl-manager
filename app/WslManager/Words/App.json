@@ -1684,6 +1684,7 @@
   "ssh.key.starts": { "en": "After every start", "ro": "La pornire" },
   "ssh.opens.vault": { "en": "With its vault", "ro": "Odată cu seiful" },
   "ssh.key.uses.none": { "en": "Nothing yet", "ro": "Nimic încă" },
+  "ssh.key.uses.vault": { "en": "See SSH Manager", "ro": "Vezi în SSH Manager" },
   "ssh.key.open": { "en": "Open it", "ro": "Deschide-l" },
   "ssh.more": { "en": "More for {0}", "ro": "Mai multe pentru {0}" },
   "ssh.servers": { "en": "Servers", "ro": "Servere" },

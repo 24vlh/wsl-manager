@@ -176,6 +176,9 @@ internal static class SshChecks
             {
                 using var way = Begin("Test");
                 way.Shell.Page = way.Shell.Pages[0];
+                way.Press("SSH of Test").See("Set up SSH in Test");
+                Came(way, "start Test");
+                way.Shell.Page = way.Shell.Pages[0];
                 way.Press("SSH of Shop").See("old_laptop can't be used.");
                 var who = Parts<Picker<string>>(way.Window.Window).First(one => one.IsVisible);
                 Take(who, who.Options.First(one => one.Value.EndsWith("/deploy")).Value);

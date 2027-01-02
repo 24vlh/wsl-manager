@@ -80,7 +80,7 @@ internal sealed partial class SshPage
         keys.AddColumn(Lang.Say("ssh.now"), _ => new RowState(), (cell, key) => (cell.State, cell.Label, cell.Detail) = StateOf(key)).Width = 1.5;
         var starts = keys.AddText(Lang.Say("ssh.key.starts"), key => key.File is { } file ? Opening(file) : Lang.Say("ssh.opens.vault"));
         (starts.Width, starts.StackBelow) = (1.4, 560);
-        var uses = keys.AddText(Lang.Say("ssh.key.uses"), key => key.File is { } file && here is { } now && Uses(now, file.Name) is { Count: > 0 } some ? string.Join(", ", some.Select(one => one.Short)) : key.File is null ? "" : Lang.Say("ssh.key.uses.none"));
+        var uses = keys.AddText(Lang.Say("ssh.key.uses"), key => key.File is { } file && here is { } now && Uses(now, file.Name) is { Count: > 0 } some ? string.Join(", ", some.Select(one => one.Short)) : Lang.Say(key.File is null ? "ssh.key.uses.vault" : "ssh.key.uses.none"));
         (uses.Width, uses.StackBelow) = (1.7, 820);
         string repair = Lang.Say("ssh.key.repair"), unload = Lang.Say("ssh.key.unload"), load = Lang.Say("ssh.key.load"), openIt = Lang.Say("ssh.key.open");
         keys.AddStep(key => key.File is not { } file ? key.IsLoaded ? null : new NextStep(openIt, OpenManager)
@@ -91,7 +91,7 @@ internal sealed partial class SshPage
         servers = new(Lang.Say("ssh.servers"), one => one.Name, one => one.Name);
         servers.AddColumn(Lang.Say("ssh.server"), _ => new RecordTitle { Glyph = "server" }, (cell, one) => (cell.Title, cell.Detail) = (one.Name, Address(one))).Width = 2;
         servers.AddColumn(Lang.Say("ssh.access"), _ => new RowState(), (cell, one) => (cell.State, cell.Label, cell.Detail) = StateOf(one)).Width = 1.8;
-        var with = servers.AddText(Lang.Say("ssh.key"), one => one.Key);
+        var with = servers.AddText(Lang.Say("ssh.key"), one => one.Key.Length > 0 ? one.Key : Lang.Say("ssh.key.none"));
         (with.Width, with.StackBelow) = (1.1, 820);
         servers.AddActions(new RowAction<SshServer>("testAccess", Lang.Say("ssh.server.test"), one => Test(here!, one)), new RowAction<SshServer>("terminal", Lang.Say("ssh.server.open"), one => here!.Way.OpenServer(one.Name)));
         servers.AddMenu(one => Lang.Say("ssh.more", one.Name), Menu);
@@ -165,7 +165,7 @@ internal sealed partial class SshPage
         using var mine = asking = CancellationTokenSource.CreateLinkedTokenSource(closing);
         try
         {
-            var question = manager.Ssh(row.Target, login).Look(mine.Token);
+            var question = Ask(row, login, mine.Token);
             _ = question.ContinueWith(late => late.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             if (here is null && await Task.WhenAny(question, Task.Delay(AskedPanel.Blink, mine.Token)) != question && !mine.IsCancellationRequested)
             {
@@ -191,6 +191,13 @@ internal sealed partial class SshPage
             why.Title = Lang.Say("asked.failed");
         }
         finally { if (asking == mine) asking = null; }
+    }
+
+    /// <summary>A Linux that only answers a question closes again after seconds, and its loaded keys go with it. So it is started as in the list, and runs until somebody stops it.</summary>
+    private async Task<Ssh> Ask(LinuxRow row, string login, CancellationToken stop)
+    {
+        if (row.Now != RowNow.Running) await manager.Start(row.Target);
+        return await manager.Ssh(row.Target, login).Look(stop);
     }
 
     /// <summary>What takes longer, because it looks through the projects and asks GitHub. The page is there meanwhile.</summary>

@@ -2641,8 +2641,11 @@ await Test("the window: while an automatic backup is written its Linux is closed
     var linux = Target.Of(world.Named("CentOS9"));
     async Task<RowNow> Now(Manager one) => (await one.Look(default)).Linux.Single(row => row.Linux.Id == linux.Id).Now;
     var said = new List<string>();
+    // Written, and not at its end yet: from here on it opens.
+    bool isWritten = false, isOpen = true;
     world.Meanwhile = where =>
     {
+        if (engine.Unfinished().Any(job => job.Note.Facts.GetValueOrDefault("file.bytes", "").Length > 0)) { isWritten = true; isOpen &= engine.SavedNow().Count == 0; }
         if (said.Count > 0 || !where.StartsWith("while saving")) return;
         said.Add("");
         foreach (var one in new[] { window, other })
@@ -2655,16 +2658,9 @@ await Test("the window: while an automatic backup is written its Linux is closed
         var starts = window.CheckHealth(linux, _ => { }, _ => { }, default).GetAwaiter().GetResult().Of("starts");
         said.Add($"{starts?.IsGood?.ToString() ?? "unknown"} {starts?.ProblemCode} {Now(window).GetAwaiter().GetResult()}");
     };
-    // Written, and the check still reads the file: from here on it opens.
-    bool isRead = false;
-    var plans = Task.Run(() => engine.RunPlans(sunday.AddHours(9)));
-    while (!plans.IsCompleted)
-    {
-        if (!isRead && engine.Unfinished().Any(job => job.Note.Facts.GetValueOrDefault("file.bytes", "").Length > 0)) { isRead = true; Check(engine.SavedNow().Count == 0, "It is called closed although the file is written."); }
-        await Task.Delay(1);
-    }
-    await plans;
+    await engine.RunPlans(sunday.AddHours(9));
     world.Meanwhile = null;
+    Check(isWritten && isOpen, isWritten ? "It is called closed although the file is written." : "No moment came after the file was written.");
     Check(said is ["", "target-busy CentOS9 1 Saving", "target-busy CentOS9 1 Saving", "saved", "unknown target-busy Saving"], string.Join(" | ", said));
     Check(desk.Opened.Count == 0 && engine.SavedNow().Count == 0 && await Now(window) is RowNow.Ready or RowNow.Running && await Now(other) is RowNow.Ready or RowNow.Running, "Afterwards the list says " + await Now(window) + ", " + await Now(other));
     await window.Open(linux);

@@ -448,7 +448,7 @@ case $word in
     if said=$(quiet_git "$1" ls-remote -q origin); then echo leads; else git -C "$1" remote set-url origin "$old"; say_reason "$said"; no not-led; fi ;;
   push-try) # FOLDER: whether a push would be taken. Nothing is sent
     need_git; wake
-    if said=$(quiet_git "$1" push --dry-run --no-verify origin HEAD:refs/heads/jsy-trial); then echo pushes; else say_reason "$said"; no not-pushed; fi ;;
+    if said=$(quiet_git "$1" push -n --no-verify origin HEAD:refs/heads/jsy-trial); then echo pushes; else say_reason "$said"; no not-pushed; fi ;;
   *) echo "unknown word"; exit 3 ;;
 esac
 echo ready
