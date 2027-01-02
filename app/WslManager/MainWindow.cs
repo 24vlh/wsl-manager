@@ -116,32 +116,49 @@ public sealed class MainWindow : AppShell
 
     private void AddColumns()
     {
-        list.AddColumn(Lang.Say("list.linux"), _ => new RecordTitle(), (cell, row) => (cell.Title, cell.Mark, cell.Detail) = (row.Linux.Name, row.Linux.Linux.IsDefault ? Lang.Say("list.default") : "", row.Linux.System)).SortBy(row => row.Linux.Name).Width = 1.9;
-        list.AddColumn(Lang.Say("list.now"), _ => new RowState(), (cell, row) =>
+        list.AddColumn(Lang.Say("list.linux"), _ => new RecordTitle(), (cell, row) => (cell.Title, cell.Mark, cell.Detail) = (row.Linux.Name, row.Linux.Linux.IsDefault ? Lang.Say("list.default") : "", row.Linux.System)).SortBy(row => row.Linux.Name).Width = 1.6;
+        list.AddColumn(Lang.Say("list.now"), row => new StateCell(new Command(Lang.Say("list.now"), async () =>
         {
-            (cell.State, cell.SymbolName, cell.Label, cell.Detail) = States.Now(row.Linux);
-            cell.Follow(Jobs.Find(row.Linux.WorkId));
-        }).Width = 2.6;
+            if (Find(row.Linux.Id) is not { } now) return;
+            Choose(now);
+            if (now.Now == RowNow.Running) await Stop(now); else await Starts(now, () => manager.Open(now.Target));
+        })), (cell, row) =>
+        {
+            (cell.State.State, cell.State.SymbolName, cell.State.Label, cell.State.Detail) = States.Now(row.Linux);
+            cell.State.Follow(Jobs.Find(row.Linux.WorkId));
+            cell.Show(row.Linux);
+        }).Width = 1.9;
         var backup = list.AddColumn(Lang.Say("list.backup"), _ => new RowState(), (cell, row) =>
         {
             (cell.State, cell.SymbolName, cell.Label, cell.Detail) = States.Backup(row.Linux);
             cell.DetailState = row.Linux.Plan?.Cause is null ? State.Normal : State.Caution;
             cell.Visibility = row.Linux.IsMine ? Visibility.Visible : Visibility.Hidden;
         });
-        backup.SortBy(row => row.Linux.Last?.Made ?? DateTime.MinValue).Width = 2;
+        backup.SortBy(row => row.Linux.Last?.Made ?? DateTime.MinValue).Width = 1.9;
         backup.HideBelow = 640;
-        var size = list.AddNumber(Lang.Say("list.size"), row => Lang.Say("list.size.words", States.Drive(row.Linux.Linux.Folder), Lang.Size(row.Linux.Bytes)), muted: true).SortBy(row => row.Linux.Bytes);
-        size.FitTo("W: 999.9 GB");
+        // The whole path, also a long one: it goes on in the next line after a backslash.
+        var place = list.AddColumn(Lang.Say("list.place"), _ => new System.Windows.Controls.TextBlock { TextWrapping = TextWrapping.Wrap }, (cell, row) =>
+        {
+            cell.SetResourceReference(StyleProperty, "SmallText");
+            cell.Text = row.Linux.Linux.Folder.Replace("\\", "\u2060\\\u200B");
+            System.Windows.Automation.AutomationProperties.SetName(cell, row.Linux.Linux.Folder);
+        });
+        place.SortBy(row => row.Linux.Linux.Folder).Width = 2.6;
+        place.HideBelow = 760;
+        var size = list.AddNumber(Lang.Say("list.size"), row => Lang.Size(row.Linux.Bytes), muted: true).SortBy(row => row.Linux.Bytes);
+        size.FitTo("999.9 GB");
         size.HideBelow = 760;
-        // The button of the chosen row is the main one of the window. The command keeps its words and says when it has no place.
-        var act = list.AddColumn("", row => Act(row.Linux.Id).Button(), (button, row) =>
+        // Three signs at the same place in every row. A Linux that needs the person has the one button with words in their place.
+        var act = list.AddColumn("", row => new ActCell(Act(row.Linux.Id),
+            new Command(Lang.Say("do.backup"), () => { if (Find(row.Linux.Id) is { } now) { Choose(now); CloseFirst.BeginBackup(this, manager, now); } }, "backup"),
+            new Command("SSH", () => { }, "key")), (cell, row) =>
         {
             var command = Act(row.Linux.Id);
             (command.Words, command.IsHidden, command.Off) = (States.Act(row.Linux), !row.Linux.IsMine, WhyClosed(row.Linux));
-            button.SetResourceReference(StyleProperty, row.HasMain ? "Primary" : typeof(Button));
+            cell.Show(row.Linux, row.HasMain);
         });
         act.Key = "act";
-        act.FitTo([.. States.Acts.Select(words => new Command(Lang.Say(words), () => { }).Button(Look.Main))]);
+        act.FitTo([.. States.Acts.Where(words => words != "do.open").Select(words => new Command(Lang.Say(words), () => { }).Button(Look.Main)), new System.Windows.Controls.StackPanel { Width = 118 }]);
         list.AddMenu(row => Lang.Say("row.more", row.Linux.Name), row => Menu(row.Linux));
     }
 
@@ -159,7 +176,7 @@ public sealed class MainWindow : AppShell
             else if (row.Now is RowNow.Broken or RowNow.OldKind) ShowCause(row);
             else if (row.Now == RowNow.DiskMoved) await Order(row, () => manager.UseDisk(row.Target, row.Found!));
             else await Starts(row, () => manager.Open(row.Target));
-        });
+        }, "terminal");
     }
     private void ShowCause(LinuxRow row) => Open(new CausePanel(row, row.Cause!, () => Order(row, () => manager.Repair(row.Target, row.Cause!)), () => CloseFirst.GoBack(this, manager, row, row.Last!)));
 
@@ -191,14 +208,12 @@ public sealed class MainWindow : AppShell
         if (row.NeedsYou) return [Show("do.details", () => ShowDetails(row), "information"), null, Remove("missing.takeoff", false)];
         var first = Do("do.first", () => MakeFirst(row), "setDefault");
         first.IsHidden = row.Linux.IsDefault;
-        var stop = Do("do.stop", () => Stop(row), "stop");
-        stop.IsHidden = row.Now != RowNow.Running;
+        var stop = row.Now == RowNow.Running ? Do("do.stop", () => Stop(row), "stop") : Do("do.start", () => Starts(row, () => manager.Open(row.Target)), "start");
         return
         [
             Show("do.details", () => ShowDetails(row), "information"),
             Do("do.files", () => Starts(row, () => manager.OpenFiles(row.Target)), "openFolder"),
-            Show("do.backup", () => CloseFirst.BeginBackup(this, manager, row), "backup"),
-            Show("do.backup.note", () => CloseFirst.BeginBackup(this, manager, row, asksNote: true), "edit"),
+            Show("do.backup.note", () => CloseFirst.BeginBackup(this, manager, row, asksNote: true), "backup"),
             null,
             Show("do.copy", () => ShowCopy(row), "clone"),
             Do("do.rebuild", () => ShowRebuild(row), "addComputer"),

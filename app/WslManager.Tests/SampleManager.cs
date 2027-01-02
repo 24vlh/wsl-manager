@@ -97,8 +97,8 @@ public sealed partial class SampleManager : IManager
             new(Of("Work", isMissing ? @"E:\Linux\Work" : @"D:\Linux\Work"), isMissing ? RowNow.DiskMissing : RowNow.Ready, "CentOS Stream 10", 42L << 30, Backup(5, 19, 2, 9.8), Used: today.AddDays(-1), IsDriveAway: isMissing),
             new(Of("Shop", @"C:\Linux\Shop", isDefault: true), RowNow.Running, "Ubuntu 24.04", 18L << 30, Backup(0, 7, 40, 1.9), week, today.AddHours(8)),
             new(Of("Test", @"C:\Linux\Test"), RowNow.Ready, "Debian 13", 3L << 30, Used: today.AddDays(-9), Asks: BackupQuestion.NoBackup),
-            new(Of("Ubuntu", @"C:\Linux\Ubuntu"), RowNow.Running, "Ubuntu 26.04", 21L << 30, Backup(5, 20, 0, 4.1), week with { WaitsSince = today.AddHours(6) }, today.AddDays(-2)),
-            new(Of("docker-desktop", @"C:\Docker\main"), RowNow.BelongsToOther, "", 9L << 30, Owner: "Docker Desktop"));
+            new(Of("Ubuntu", Profile + @"\AppData\Local\wsl\{5f1c2b7e-90d4-4a36-8c1f-27ab6e03d915}"), RowNow.Running, "Ubuntu 26.04", 21L << 30, Backup(5, 20, 0, 4.1), week with { WaitsSince = today.AddHours(6) }, today.AddDays(-2)),
+            new(Of("docker-desktop", Profile + @"\AppData\Local\Docker\wsl\main"), RowNow.BelongsToOther, "", 9L << 30, Owner: "Docker Desktop"));
         made.Keep("Shop", "Ubuntu 24.04", Backup(4, 18, 5, 1.8, "Before the update") with { Checked = today.AddDays(-1).AddHours(9) });
         made.Keep("Shop", "Ubuntu 24.04", Backup(5, 20, 0, 1.7));
         // One of each kind that needs a word: made by another program, without a checksum, damaged, away, a whole disk, and those of a Linux that is gone.
@@ -257,7 +257,7 @@ public sealed partial class SampleManager : IManager
     public Task<WindowsPart> Windows(CancellationToken stop) => Task.FromResult(new WindowsPart("3.0.4", "3.0.5",
     [
         .. all.Where(row => Running.ContainsKey(row.Name)).Select(row => new Ending(row.Linux, "", Running[row.Name])),
-        new(Of("Ubuntu", @"C:\Linux\Ubuntu"), "Docker Desktop", new LinuxUse(true, [], 1, [])), new(Of("docker-desktop", @"C:\Docker\main"), "Docker Desktop", LinuxUse.None)
+        new(Of("Ubuntu", @"C:\Linux\Ubuntu"), "Docker Desktop", new LinuxUse(true, [], 1, [])), new(Of("docker-desktop", Profile + @"\AppData\Local\Docker\wsl\main"), "Docker Desktop", LinuxUse.None)
     ]));
     public Task<IReadOnlyList<FoundLinux>> Others(CancellationToken stop) => OthersFail is { } why ? Task.FromException<IReadOnlyList<FoundLinux>>(why) : Task.FromResult<IReadOnlyList<FoundLinux>>([.. Found]);
     public Task<FoundLinux> Recognise(string file, CancellationToken stop) => Task.FromResult(Found.FirstOrDefault(one => one.File == file) ?? new(file, System.IO.Path.GetFileName(file), "", default, 0, false, Problem.BackupUnknown));
